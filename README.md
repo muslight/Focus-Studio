@@ -87,3 +87,12 @@ powershell -NoProfile -File ./build.ps1 -Runtime ./runtime -OutputDir ./Rebuilt
 Использован официальный https://github.com/xiph/rnnoise/tree/v0.1.1 с заменой пяти массивов переменного размера на _alloca в pitch.c и celt_lpc.c для MSVC. Движок и модель встраиваются в FocusVoiceFX.dll. Для проверки запустите test.py и test_builtin.py из src посредством runtime/python.exe -B после сборки. Тесты не включают микрофон. В Update.iss передайте те же StageDir и OutputDir, что в OnlineSetup.iss. Обновление предназначено для публичной настольной сборки с пресетами 0.13, распространяйте с исходниками. Никаких внешних DLL для подавления шума не нужно.
 
 
+
+## Focus Capture Lab (эксперимент)
+
+Отдельный лабораторный тест APO для Windows x64: запись физического микрофона по кнопке, сравнение исходного, быстрого и полного режимов без VAC и автоматическая самопроверка.
+
+- [Исходники и инструкция](experimental/focus-capture/README.md)
+- [Отдельный тестовый релиз Focus Capture Lab](https://github.com/muslight/Focus-Studio/releases/tag/v0.13-capture-lab)
+
+Этот тестировщик не устанавливает системный драйвер и не меняет звучание микрофона в Discord или играх.

@@ -1,0 +1,52 @@
+; Windows 11 amd64 component draft. It does not target a physical device.
+[Version]
+Signature="$Windows NT$"
+Class=AudioProcessingObject
+ClassGuid={5989FCE8-9CD0-467D-8A6A-5419E31529D4}
+Provider=%Provider%
+CatalogFile=FocusCapture.cat
+DriverVer=12/31/2026,0.13.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64.10.0...22000
+
+[Models.NTamd64.10.0...22000]
+%Title%=Capture,APO\VEN_FOCUS&CID_FOCUSCAPTURE013
+
+[SourceDisksNames]
+1=%Title%,,,
+[SourceDisksFiles]
+FocusCapture.dll=1
+[DestinationDirs]
+Payload=13
+[Payload]
+FocusCapture.dll
+[Capture.NT]
+CopyFiles=Payload
+[Capture.NT.Services]
+AddService=,2
+[Capture.NT.HW]
+AddReg=LocalClass,Properties
+[LocalClass]
+HKR,Classes\CLSID\%Id%,,,%Title%
+HKR,Classes\CLSID\%Id%\InProcServer32,,0x00020000,"%13%\FocusCapture.dll"
+HKR,Classes\CLSID\%Id%\InProcServer32,ThreadingModel,,"Both"
+[Properties]
+HKR,%Key%,FriendlyName,,%Title%
+HKR,%Key%,Copyright,,%Provider%
+HKR,%Key%,MajorVersion,0x10001,0
+HKR,%Key%,MinorVersion,0x10001,13
+HKR,%Key%,Flags,0x10001,14
+HKR,%Key%,MinInputConnections,0x10001,1
+HKR,%Key%,MaxInputConnections,0x10001,1
+HKR,%Key%,MinOutputConnections,0x10001,1
+HKR,%Key%,MaxOutputConnections,0x10001,1
+HKR,%Key%,MaxInstances,0x10001,0xffffffff
+HKR,%Key%,NumAPOInterfaces,0x10001,1
+HKR,%Key%,APOInterface0,,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
+[Strings]
+Provider="Focus Studio"
+Title="Focus Studio Capture"
+Id="{7D80B236-535F-468F-A5FB-A9C07703A6E9}"
+Key="AudioEngine\AudioProcessingObjects\{7D80B236-535F-468F-A5FB-A9C07703A6E9}"
