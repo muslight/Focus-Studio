@@ -51,7 +51,7 @@ def check(root):
     dsp(v)
     ns['select_stage'](0)
     assert not ns['stream']
-    ns['voice_only']();st=ns['stream']
+    v.inputMode.set('Моно');ns['voice_only']();st=ns['stream']
     assert st.active and not e.on.get()
     e.show();root.update()
     assert e.win and e.instance==v.engine and not e.live

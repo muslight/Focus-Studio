@@ -69,7 +69,7 @@ def ui():
         root.withdraw()
         v=ns['voice']
         assert v.model.current()==1
-        ns['voice_only']()
+        v.inputMode.set('Моно');ns['voice_only']()
         s=ns['stream']
         assert s.device==(0,1)
         v.listen()
@@ -93,7 +93,9 @@ def ui():
         ns['toggle']()
         v.enabled.set(True)
         assert v.rn_mix.get()==85 and v.rn_speech.get()==0
-        v.set_rn(73,51);v.rn.set(True);v.stereo.set(True)
+        v.show_vad();v.vad_preset(True);assert v.vad_values()==(1,50,20,0)
+        v.grace.set(12);v.retro.set(4);v.threshold.set(41)
+        v.set_rn(73,51);v.rn.set(True);v.inputMode.set('Стерео');v.outputMode.set('Стерео')
         ns['gain'].set(7);ns['offset'].set(-13);ns['block'].current(2)
         ns['sliders'][3].set(-5)
         for i in range(6):
@@ -109,8 +111,9 @@ def ui():
     def reopen(root):
         root.withdraw()
         v=ns['voice']
+        assert v.vad_values()==(1,41,12,4)
         assert (v.rn_mix.get(),v.rn_speech.get())==(73,51)
-        assert v.index==2 and v.rn.get() and v.stereo.get() and not v.v[2].get()
+        assert v.index==2 and v.rn.get() and v.inputMode.get()=='Стерео' and v.outputMode.get()=='Стерео' and not v.v[2].get()
         assert v.profile and v.model.current()==1
         assert ns['stream'] is None and ns['gain'].get()==7 and ns['offset'].get()==-13
         assert ns['block'].current()==2 and ns['dest'].current()==ns['route'].current()==1
@@ -125,6 +128,7 @@ def ui():
         v.model.current(0);v.update();assert not v.profile
         assert (v.rn_mix.get(),v.rn_speech.get())==(85,0)
         v.model.current(1);v.update();assert v.index==4 and v.profile
+        assert v.vad_values()==(1,41,12,4)
         assert (v.rn_mix.get(),v.rn_speech.get())==(73,51)
         ns['toggle']()
         s=ns['stream']

@@ -10,6 +10,7 @@ dll=C.CDLL(str(home/'FocusVoiceFX.dll'))
 ptr=C.c_void_p
 for name,res,args in [
  ('reduction',C.c_double,[ptr]),('createVoice',ptr,[C.c_int]*3),('destroyVoice',None,[ptr]),
+ ('rnSetVad',None,[ptr]+[C.c_int]*4),('rnVadStats',C.c_int,[ptr]),
  ('rnSetMix',None,[ptr,C.c_int,C.c_int]),
  ('rnText',C.c_char_p,[ptr]),('rnState',C.c_int,[ptr]),
  ('progress',C.c_int,[ptr,ptr]),('calibrate',None,[ptr,C.c_int]),
@@ -45,10 +46,11 @@ def params(values,profile=baseline,index=0):
 
 class Engine:
     def __init__(self,rate,nc,rn):
-        self.rate=rate
+        self.rate=rate;self.nc=nc
         self.handle=dll.createVoice(rate,nc,int(rn))
         if not self.handle:raise ValueError('Нужны 44,1 или 48 кГц')
     def run(self,data,settings):
+        if data.ndim!=2 or data.shape[1]!=self.nc or data.dtype!=np.float32:raise ValueError('Неверный формат входного буфера')
         y=data.T.copy(order='C')
         render=dll.renderStudio if hasattr(settings,"fx") else dll.render
         render(self.handle,y.ctypes.data,y[1].ctypes.data if len(y)==2 else None,len(data),settings,*([settings.fx] if hasattr(settings,"fx") else []))
@@ -76,7 +78,30 @@ class VoicePanel:
         self.rn=tk.BooleanVar(value=d.get('rn',False))
         self.rn_mix=tk.IntVar(value=85)
         self.rn_speech=tk.IntVar(value=0)
-        self.stereo=tk.BooleanVar(value=d.get('stereo',False))
+        self.vad=tk.BooleanVar(value=False)
+        self.threshold=tk.IntVar(value=50)
+        self.grace=tk.IntVar(value=20)
+        self.retro=tk.IntVar(value=0)
+        self.vadInfo=tk.StringVar()
+        self.vadwin=None
+        modes=('Авто','Моно','Стерео')
+        inputs=modes+('Левый → оба','Правый → оба','Оба → центр')
+        def mode(key,old):
+            value=d.get(key,old)
+            return tk.StringVar(value=value if value in (inputs if key=="inputMode" else modes) else 'Авто')
+        self.inputMode=mode('inputMode','Стерео' if d.get('stereo') else 'Моно' if 'stereo' in d else 'Авто')
+        self.outputMode=mode('outputMode','Стерео' if d.get('stereo') else 'Авто')
+        self.channelBoxes=[]
+        self.routeText=tk.StringVar()
+        def channels(parent):
+            bar=tk.Frame(parent,bg=bg);bar.pack(fill='x',padx=16,pady=4)
+            for name,var in [('Вход',self.inputMode),('Выход',self.outputMode)]:
+                tk.Label(bar,bg=bg,fg=fg,text=name).pack(side='left',padx=(0,6))
+                combo=ttk.Combobox(bar,state='readonly',values=inputs if var is self.inputMode else modes,textvariable=var,width=16 if var is self.inputMode else 10)
+                combo.pack(side='left',padx=(0,14))
+                self.channelBoxes.append(combo)
+            line(parent,'',accent).configure(textvariable=self.routeText)
+        self.channels=channels
         self.v=[(tk.IntVar if i<10 else tk.DoubleVar)(value=x) for i,x in enumerate(defaults)]
         box=tk.Frame(rack,bg=bg)
         rack.add(box,text='LocalVoice')
@@ -122,6 +147,7 @@ class VoicePanel:
         self.detail=line(main,'')
         noise=page('Шум и щелчки')
         self.rnb=check(noise,'RNNoise  •  встроенное подавление шума',self.rn)
+        tk.Button(noise,text='Настроить RNNoise  •  детектор речи VAD…',command=self.show_vad,bg=card,fg=accent,relief='flat',pady=5).pack(fill='x',padx=16,pady=2)
         for var,caption in [(self.rn_mix,'Сила шумоподавления, %'),(self.rn_speech,'Сохранение голоса, %')]:
             slider=tk.Scale(noise,variable=var,label=caption,from_=0,to=100,resolution=1,orient='horizontal',bg=card,fg=fg,troughcolor='#17191b',highlightthickness=0,bd=0,sliderrelief='flat',activebackground=accent,sliderlength=16,width=12,length=510,command=lambda _:self.apply_rn())
             slider.pack(anchor='w',padx=16,pady=3,fill='x')
@@ -129,7 +155,8 @@ class VoicePanel:
         for label,a,b in [('Мягко',55,65),('Баланс',75,35),('Сильнее',95,15),('Сброс • 85 / 0',85,0)]:
             tk.Button(row,text=label,command=lambda a=a,b=b:self.set_rn(a,b),bg=card,fg=fg,relief='flat',activebackground=accent,pady=4).pack(side='left',fill='x',expand=True,padx=2)
         line(noise,'Сила 0 % оставляет исходный звук с той же задержкой. Сохранение голоса ослабляет фильтр во время речи. Настройки сохраняются для этого микрофона.')
-        self.st=check(noise,'Стереовход и выход  •  только для двухканальных устройств',self.stereo)
+        self.channels(noise)
+        tk.Button(noise,text='Сохранить профиль для Focus Direct  •  VST2',command=self.export_direct,bg=card,fg=fg,relief='flat',pady=4).pack(fill='x',padx=16,pady=2)
         self.info=line(noise,'',accent)
         def scale(parent,i,label,step=1):
             a,b=ranges[i]
@@ -152,8 +179,72 @@ class VoicePanel:
         from studio_fx import Rack
         self.fx=Rack(self,dll,self.path.with_name('studio_fx.json'),main)
         self.update()
+    def export_direct(self):
+        import os,struct
+        from tkinter import messagebox
+        self.update()
+        source={'Левый → оба':1,'Моно':1,'Правый → оба':2,'Оба → центр':3}.get(self.inputMode.get(),0)
+        if self.outputMode.get()=='Моно' and not source:source=3
+        config=[1301,source,int(self.rn.get()),self.rn_mix.get(),self.rn_speech.get(),*self.vad_values(),*self.settings]
+        config[11]=0
+        try:
+            path=Path(os.environ['LOCALAPPDATA'])/'Focus Studio'/'Direct-v1.bin'
+            path.parent.mkdir(exist_ok=True)
+            tmp=path.with_suffix('.tmp')
+            tmp.write_bytes(struct.pack('<35d',*config));tmp.replace(path)
+        except (KeyError,OSError) as exc:
+            messagebox.showerror('Focus Direct',str(exc));return
+        messagebox.showinfo('Focus Direct','Сохранены основные эффекты LocalVoice, калибровка и RNNoise. Внешние плагины и три расширенных эффекта не экспортируются. Добавьте или перезагрузите Focus Direct в VST2-хосте на физическом микрофоне. Не дублируйте обработку через VAC.')
     def apply_rn(self):
-        if self.engine:dll.rnSetMix(self.engine.handle,self.rn_mix.get(),self.rn_speech.get())
+        if self.engine:
+            dll.rnSetMix(self.engine.handle,self.rn_mix.get(),self.rn_speech.get())
+            dll.rnSetVad(self.engine.handle,*self.vad_values())
+    def vad_values(self):
+        return (int(self.vad.get()),self.threshold.get(),self.grace.get(),self.retro.get())
+    def vad_preset(self,on):
+        if not self.engine:self.rn.set(True)
+        self.vad.set(on)
+        if on:self.threshold.set(50);self.grace.set(20);self.retro.set(0)
+        self.set_rn(100,0)
+    def show_vad(self):
+        if self.vadwin and self.vadwin.winfo_exists():
+            self.vadwin.deiconify();self.vadwin.lift();return
+        w=self.vadwin=tk.Toplevel(self.rnb)
+        bg='#191c20';fg='#f1f3f5';blue='#58c5ed';card='#293039'
+        w.title('Focus Studio  /  RNNoise');w.configure(bg=bg)
+        w.transient(self.rnb.winfo_toplevel())
+        def label(t,color=fg,font=('Segoe UI',10)):
+            a=tk.Label(w,text=t,font=font,fg=color,bg=bg,anchor='w',justify='left')
+            a.pack(fill='x',padx=20,pady=4);return a
+        label('RNNoise   /   Детектор речи',fg,('Segoe UI',15,'bold'))
+        row=tk.Frame(w,bg=bg);row.pack(fill='x',padx=18,pady=6)
+        for name,on in [('Только RNNoise',False),('RNNoise + VAD',True)]:
+            tk.Button(row,text=name,command=lambda x=on:self.vad_preset(x),relief='flat',bg=card,fg=blue,pady=5).pack(side='left',expand=True,fill='x',padx=2)
+        label('Оба режима задают силу 100 % и сохранение голоса 0 %.', '#bac5cf')
+        tk.Checkbutton(w,text='Приглушать паузы по вероятности речи',variable=self.vad,command=self.apply_rn,bg=bg,fg=fg,activebackground=bg,activeforeground=blue,selectcolor=card).pack(anchor='w',padx=16,pady=5)
+        self.vad_labels=[]
+        for t,var,limit in [('Порог речи  /  VAD Threshold',self.threshold,100),('Удержание после речи  /  Grace Period',self.grace,100),('Захват начала  /  Retroactive Grace',self.retro,50)]:
+            label(t)
+            row=tk.Frame(w,bg=bg);row.pack(fill='x',padx=20,pady=3)
+            a=tk.Label(row,width=15,bg=card,fg=blue,font=('Segoe UI',10))
+            a.pack(side='left');self.vad_labels.append(a)
+            tk.Scale(row,variable=var,from_=0,to=limit,orient='horizontal',resolution=1,showvalue=False,bg=blue,troughcolor=card,bd=0,highlightthickness=0,sliderrelief='flat',sliderlength=16,width=12,activebackground=blue,command=lambda _:self.apply_rn()).pack(side='left',padx=8,fill='x',expand=True)
+        label('Если пропадают тихие слова, снизьте порог.\nЗахват начала добавляет задержку. Шаг времени — 10 мс.', '#bac5cf')
+        label('',blue).configure(textvariable=self.vadInfo)
+        self.vad_display(False)
+    def vad_display(self,bypass):
+        if not self.vadwin or not self.vadwin.winfo_exists():return
+        on,t,h,r=self.vad_values()
+        for a,b in zip(self.vad_labels,[f'{t/100:.2f}',f'{h}  /  {h*10} мс',f'{r}  /  {r*10} мс']):a.config(text=b)
+        if not self.engine:msg='Запустите звук для измерения речи.' if self.rn.get() else 'Включите RNNoise на вкладке «Шум и щелчки».'
+        elif dll.rnState(self.engine.handle)<=0:msg='Остановите звук и включите RNNoise.'
+        elif bypass:msg='Режим «До»  •  обработка отключена'
+        else:
+            z=dll.rnVadStats(self.engine.handle)
+            state=('Речь' if z&2048 else 'Удержание' if z>>16 else 'Пауза') if z&4096 else ('Ожидание сигнала' if on and self.rn_mix.get() else 'VAD отключён')
+            msg=f'Речь {(z&1023)/10:.1f} %   •   {state}'
+            if z&4096:msg+='   •   '+('открыто' if z&1024 else 'закрыто')
+        self.vadInfo.set(msg+f'\nЗадержка фильтра при работе ≈ {20+(10*r if on and self.rn_mix.get() else 0)} мс')
     def set_rn(self,a,b):
         self.rn_mix.set(a);self.rn_speech.set(b);self.apply_rn()
     def snapshot(self):
@@ -181,7 +272,7 @@ class VoicePanel:
         if self.key==key:return
         if self.key is not None:
             self.bank[str(self.index)]=self.snapshot()
-            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get())
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get(),vad=self.vad_values())
         if self.key is None or self.key[0]!=key[0]:
             self.model.current(next((i for i,m in enumerate(models[1:5],1) if m.split()[-1].lower() in key[0].lower()),0))
             try:self.model.current(models.index(self.profiles.get(key[0],{}).get('model')))
@@ -198,6 +289,9 @@ class VoicePanel:
         for var,k,default in [(self.rn_mix,'rnMix',85),(self.rn_speech,'rnSpeech',0)]:
             x=record.get(k,default)
             var.set(x if type(x)==int and 0<=x<=100 else default)
+        vad=record.get('vad')
+        if not isinstance(vad,list) and not isinstance(vad,tuple) or len(vad)!=4 or not all(type(a)==int and 0<=a<=b for a,b in zip(vad,[1,100,100,50])):vad=(0,50,20,0)
+        for var,x in zip((self.vad,self.threshold,self.grace,self.retro),vad):var.set(x)
         self.bank=record.get('bank',{'0':record.get('values')})
         if not isinstance(self.bank,dict):self.bank={}
         i=record.get('index',0)
@@ -230,7 +324,8 @@ class VoicePanel:
         self.lock(False)
     def lock(self,on):
         self.editor.lock(on)
-        for w in (self.mode,self.rnb,self.st):w.config(state='disabled' if on else 'normal')
+        for w in self.channelBoxes:w.config(state='disabled' if on else 'readonly')
+        for w in (self.mode,self.rnb):w.config(state='disabled' if on else 'normal')
         for w in (self.mic,self.model):w.config(state='disabled' if on else 'readonly')
     def update(self):
         self.change()
@@ -257,11 +352,12 @@ class VoicePanel:
         _,multi,hard=next_settings.fx[:3]
         self.note.config(text=(presets[self.index]+'  •  '+('До' if vals[2] else 'После') if self.enabled.get() else 'Обычные эффекты Focus')+('   /   Для смены цепочки остановите звук' if self.engine or not self.enabled.get() else '   /   Выключите для классической цепочки Focus'))
         self.apply_rn()
-        status=dll.rnText(self.engine.handle).decode() if self.engine else 'Включение RNNoise и стерео — до запуска звука.'
+        status=dll.rnText(self.engine.handle).decode() if self.engine else 'Выбор каналов и включение RNNoise — до запуска звука.'
         if self.engine and dll.rnState(self.engine.handle)>0:
             if vals[2]:status='RNNoise • обход в режиме «До»'
             elif not self.rn_mix.get():status='RNNoise • 0 % • без подавления, задержка около 20 мс'
-            else:status=f'RNNoise работает · {self.rn_mix.get()} % · защита {self.rn_speech.get()} % · встроен · '+('стерео' if self.stereo.get() else 'моно')
+            else:status=f'RNNoise работает · {self.rn_mix.get()} % · защита {self.rn_speech.get()} % · встроен · '+('стерео' if dll.rnState(self.engine.handle)==2 else 'моно')
+        self.vad_display(vals[2])
         self.info.config(text=status)
         th,ratio,attack,release=vals[13:17] if vals[8] else tuning[self.index][3:7]
         cap=vals[17] if vals[9] else tuning[self.index][7]
@@ -272,14 +368,14 @@ class VoicePanel:
             w.config(text=text if ((vals[5] and not multi) if j<4 else (vals[6] or hard or self.editor.on.get())) and not vals[2] and self.enabled.get() else '—')
         self.detail.config(text=('Компрессор  /  '+('4 полосы' if multi else 'ручной' if vals[8] else 'авто')+'      Лимитер  /  '+('жёсткий' if hard else 'LoudMax' if self.editor.on.get() else 'ручной' if vals[9] else 'авто')) if not vals[2] and self.enabled.get() else 'Цепочка LocalVoice отключена')
         vals[2]=0
-        state=(self.key,vals,self.profile,self.enabled.get(),self.rn.get(),self.stereo.get(),self.index,self.rn_mix.get(),self.rn_speech.get())
+        state=(self.key,vals,self.profile,self.enabled.get(),self.rn.get(),(self.inputMode.get(),self.outputMode.get()),self.index,self.rn_mix.get(),self.rn_speech.get(),self.vad_values())
         if self.saved!=state and self.key[0]:
             self.bank[str(self.index)]=vals
-            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get())
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get(),vad=self.vad_values())
             self.profiles[self.key[0]]=dict(model=self.model.get())
             try:
                 tmp=self.path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(dict(profiles=self.profiles,enabled=state[3],rn=state[4],stereo=state[5]),ensure_ascii=False,indent=2),'utf8')
+                tmp.write_text(json.dumps(dict(profiles=self.profiles,enabled=state[3],rn=state[4],stereo=state[5][0]=='Стерео',inputMode=state[5][0],outputMode=state[5][1]),ensure_ascii=False,indent=2),'utf8')
                 tmp.replace(self.path)
                 self.saved=state
             except OSError:self.result.config(text='Не удалось сохранить профиль. Проверьте доступ к папке.')

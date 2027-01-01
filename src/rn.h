@@ -123,7 +123,32 @@ struct RnStage{
  float packet[2][480]{},output[2][480]{},in48[2][480]{},wet[2][480]{};
  float original[2][480]{};
  float current=-1,confidence=0;
- int mix=85,protection=0;
+ int mix=85,protection=0,vad=0,stats=0;
+ float queue[51][2][480]{},env=0;
+ bool pass[51]{};
+ int write=0,fill=0,delay=-1,hold=0;
+ void gate(float speech){
+  stats=int(speech*1000+.5f);
+  if(!vad || !mix){delay=-1;return;}
+  int pre=vad&255;
+  if(pre!=delay){delay=pre;fill=write=hold=0;env=0;}
+  bool hit=speech>=((vad>>16)&255)*.01f;
+  if(hit){
+   hold=(vad>>8)&255;
+   for(int k=1;k<=pre && k<=fill;k++)pass[(write+51-k)%51]=true;
+  }
+  pass[write]=hit||hold>0;
+  if(!hit && hold>0)--hold;
+  for(int c=0;c<host.channels;c++)memcpy(queue[write][c],wet[c],sizeof wet[c]);
+  int read=(write+51-pre)%51;
+  bool ready=fill>=pre,open=ready && pass[read];
+  stats|=4096|(open?1024:0)|(hit?2048:0)|(hold<<16);
+  for(int i=0;i<480;i++){
+   env=open?std::min(1.f,env+1.f/96):std::max(0.f,env-1.f/240);
+   for(int c=0;c<host.channels;c++)wet[c][i]=ready?queue[read][c][i]*env:0.f;
+  }
+  write=(write+1)%51;if(fill<51)++fill;
+ }
 
  int init(int sr,int channels){
   if(sr!=44100 && sr!=48000)return -1;
@@ -160,14 +185,14 @@ struct RnStage{
     original[c][i]=in48[c][i];
    }
   }
-  current=next;
+  current=next;gate(speech);
   if(host.channels==1)memcpy(wet[1],wet[0],sizeof wet[0]);
   if(frames==441)down.run(wet,output);else memcpy(output,wet,sizeof output);
   return true;
  }
 };
 struct RnControl{
- std::atomic<int> manual{85};
+ std::atomic<int> manual{85},vad{0},stats{0};
  std::mutex guard;
  std::unique_ptr<RnStage> active;
  std::atomic<int> state{},configuredRate{};

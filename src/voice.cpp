@@ -89,7 +89,7 @@ struct Voice {
   }
   if(stage){
    int settings=rn.manual.load(std::memory_order_relaxed);
-   stage->mix=settings&255;stage->protection=settings>>8;
+   stage->vad=rn.vad.load();stage->mix=settings&255;stage->protection=settings>>8;
   }
   int cmd=command.exchange(0);
   if(cmd==2){measuring=false;announce(-1);}
@@ -206,6 +206,7 @@ struct Voice {
    }else if(!bypass)for(int i=0;i<nc;i++)if(a->data[i])a->data[i][j]=float(y[i]*amp*limit);
   }
   studio.publish();
+  rn.stats.store(stage?stage->stats:0);
   reduction=bypass?0.:-20*log10(max(worst,1e-8));
   return a;
  }
@@ -234,6 +235,10 @@ API const char* rnText(Voice* v){return v->rn.text();}
 API void rnSetMix(Voice* v,int amount,int speech){
  if(v)v->rn.manual.store(clamp(amount,0,100)|(clamp(speech,0,100)<<8),std::memory_order_relaxed);
 }
+API void rnSetVad(Voice* v,int enabled,int t,int hold,int pre){
+ if(v)v->rn.vad.store(enabled?(1<<24)|(clamp(t,0,100)<<16)|(clamp(hold,0,100)<<8)|clamp(pre,0,50):0);
+}
+API int rnVadStats(Voice* v){return v->rn.stats.load();}
 API int rnState(Voice* v){return v->rn.state;}
 API void calibrate(Voice* v,int cmd){v->status=cmd==1?0:-1;v->command=cmd;}
 API int progress(Voice* v,double* values){
@@ -285,3 +290,4 @@ API void eqCoeffs(int kind,double f,double gainDB,double q,int sr,double* out){
  Section a;a.set(kind,f,gainDB,q,sr);
  out[0]=a.b0;out[1]=a.b1;out[2]=a.b2;out[3]=a.a1;out[4]=a.a2;
 }
+#include "direct.h"

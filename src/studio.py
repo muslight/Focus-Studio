@@ -321,7 +321,7 @@ if __name__=='__main__':
         global stream,errors,test_rate
         if stream is not None:
             stream.close();stream=None;voice.stop();start.config(text='Включить звук');status.config(text='Остановлено');return
-        if not ins or dest.current()<1:
+        if not ins or mic.current()<0 or dest.current()<1:
             tabs.select(0)
             status.config(text='Выберите микрофон и выход');return
         i,j=ins[mic.current()],outs[dest.current()-1]
@@ -335,9 +335,11 @@ if __name__=='__main__':
         active_noise=None
         voice.update()
         local=voice.enabled.get()
-        nc=2 if local and voice.stereo.get() else 1
-        if nc>min(devices[i]['max_input_channels'],devices[j]['max_output_channels']):
-            status.config(text='Выключите стерео в LocalVoice или выберите два стереоустройства.');return
+        want_in,want_out,summary=route_channels(i,j)
+        source=voice.inputMode.get()
+        inputs=[want_in];outputs=[want_out]
+        if devices[i]['max_input_channels']>=2:inputs.append(3-want_in)
+        if devices[j]['max_output_channels']>=2:outputs.append(3-want_out)
         if not local and noise.get():
             if not vst_path:
                 status.config(text='Выберите VST3 в «Эффекты → Шум».');return
@@ -348,13 +350,21 @@ if __name__=='__main__':
             except Exception as exc:
                 active_noise=None
                 status.config(text='Ошибка VST3 • '+str(exc));return
-        for rate in ([48000] if active_noise else [48000,44100] if local else dict.fromkeys([48000,44100,int(devices[i]['default_samplerate'])])):
+        rates=([48000] if active_noise else [48000,44100] if local else dict.fromkeys([48000,44100,int(devices[i]['default_samplerate'])]))
+        for nc,physical,rate in ((a,b,r) for a in inputs for b in outputs for r in rates):
+            no=min(physical,want_out)
+            centered=source in ('Левый → оба','Правый → оба','Оба → центр','Моно') or not local
+            engine_nc=1 if centered else nc
             state=audio_state(rate)
             def callback(data,out,n,clock,flags):
                 global errors,remaining,peak
                 if flags:errors+=1
                 global noise_error
-                x=data[:,0]
+                audio=data
+                if nc==1 or source in ('Моно','Левый → оба'):audio=data[:,:1]
+                elif source=='Правый → оба':audio=data[:,1:2]
+                elif source=='Оба → центр':audio=.5*(data[:,:1]+data[:,1:2])
+                x=audio[:,0]
                 if active_noise:
                     try:x=active_noise.run(x)
                     except Exception as exc:
@@ -362,7 +372,11 @@ if __name__=='__main__':
                         noise_error='VST3 • '+str(exc)
                         raise sd.CallbackAbort
                 if local:
-                    out[:]=voice.engine.run(data,voice.settings)
+                    processed=voice.engine.run(audio,voice.settings)
+                    if engine_nc==2 and no==1:
+                        mono=.5*(processed[:,0]+processed[:,1])
+                        out[:]=mono[:,None]
+                    else:out[:]=processed
                 else:
                     out[:]=process(x,state,settings)[:,None]
                 if muted:out.fill(0)
@@ -370,12 +384,12 @@ if __name__=='__main__':
                 if remaining>0:
                     count=min(n,remaining)
                     raw=data[:count] if nc==2 else data[:count,0]
-                    wet=out[:count] if nc==2 else out[:count,0]
+                    wet=out[:count] if no==2 else out[:count,0]
                     samples.put((np.zeros_like(raw) if muted else raw.copy(),wet.copy()))
                     remaining-=count
             try:
                 if local:
-                    voice.engine=Engine(rate,nc,voice.rn.get())
+                    voice.engine=Engine(rate,engine_nc,voice.rn.get())
                     voice.apply_rn()
                 if local and voice.editor.on.get() and not voice.editor.attach(voice.engine):
                     voice.stop();select_stage(4)
@@ -383,14 +397,26 @@ if __name__=='__main__':
                     messagebox.showwarning('LoudMax','Проверьте LoudMax64.dll или отключите внешний лимитер.')
                     return
                 test_rate=rate
-                stream=sd.Stream(device=(i,j),channels=(nc,min(2,devices[j]['max_output_channels'])),samplerate=rate,blocksize=[0,128,256,512][block.current()],latency='low',dtype='float32',callback=callback)
-                stream.start();voice.lock(True)
+                def open_stream(channels):
+                    candidate=sd.Stream(device=(i,j),channels=(nc,channels),samplerate=rate,blocksize=[0,128,256,512][block.current()],latency='low',dtype='float32',callback=callback)
+                    try:candidate.start()
+                    except Exception:
+                        candidate.close()
+                        raise
+                    return candidate
+                stream=open_stream(physical)
+                real=summary if nc==want_in and physical==want_out else (
+                    f'Драйвер • вход {nc} кан. → выход {physical} кан. • '+
+                    ('моно в оба' if physical==2 and (engine_nc==1 or no==1) else 'моно' if no==1 else 'стерео'))
+                voice.routeText.set(real+f' • {rate} Гц')
+                voice.lock(True)
                 if reopen:root.after_idle(voice.editor.show)
                 start.config(text='Остановить звук');return
             except Exception as e:
                 if stream is not None:stream.close();stream=None
                 voice.stop()
                 status.config(text=str(e))
+                if not isinstance(e,sd.PortAudioError):return
     start=button('Включить звук',toggle)
     status=label('Для начала выберите WASAPI и режим «Авто».')
     test=button('Записать 5 секунд • оригинал и результат в WAV',record)
@@ -399,6 +425,22 @@ if __name__=='__main__':
     rack=ttk.Notebook(panel)
     from localvoice import VoicePanel,Engine
     voice=VoicePanel(rack,mic,bg,fg,accent,card)
+    voice.channels(tabs.nametowidget(tabs.tabs()[0]))
+    def route_channels(i,j):
+        im,om=voice.inputMode.get(),voice.outputMode.get()
+        ic=devices[i]['max_input_channels']
+        oc=devices[j]['max_output_channels']
+        nc=2 if (voice.enabled.get() or im in ('Левый → оба','Правый → оба','Оба → центр')) and im!='Моно' and ic>=2 else 1
+        no=2 if om!='Моно' and oc>=2 else 1
+        text=('Моно' if nc==1 else 'Стерео')+' → '+('моно' if no==1 else 'стерео')
+        if nc==1 and no==2:text+=' • голос слева и справа'
+        if nc==2 and no==1:text+=' • сумма левого и правого каналов'
+        if im=='Стерео' and nc==1:text+=' • вход работает в моно'
+        if om=='Стерео' and no==1:text+=' • выход работает в моно'
+        if im in ('Левый → оба','Правый → оба','Оба → центр'):
+            if nc==2:text=im.split(' →')[0]+(' → оба канала' if no==2 else ' → моно')
+            else:text+=' • доступен один вход'
+        return nc,no,text
     def select_stage(n):
         tabs.select(1);rack.select(0);voice.pages.select(n);area.yview_moveto(0)
     mixer=Mixer(left,side,history,headline,footer,voice,select_stage)
@@ -831,6 +873,9 @@ if __name__=='__main__':
         voice.update()
         badge.config(text=('Эффекты → LocalVoice   •   '+('До' if voice.v[2].get() else 'После')+'   /   '+voice.info.cget('text') if voice.enabled.get() else 'Обычные эффекты Focus'))
         settings=(fx.get(),gain.get(),gate.get(),comp.get(),tone.current(),tuple(eq_values()) if eqon.get() else None);options=(key.current(),light.get(),radius.get(),track.get(),sharp.get(),smooth.get(),mirror.get(),offset.get(),contrast.get(),saturation.get(),warmth.get())
+        if stream is None:
+            hint_channels=route_channels(ins[mic.current()],outs[dest.current()-1])[2] if mic.current()>=0 and dest.current()>0 else 'Выберите вход и выход'
+            if voice.routeText.get()!=hint_channels:voice.routeText.set(hint_channels)
         running=stream is not None and stream.active
         mixer.draw(running,muted,test_rate if running else 0,mic.get(),dest.get())
         signal.config(text='Голос заглушён' if muted else ('Мониторинг' if running else 'Микрофон выключен'))
