@@ -29,3 +29,6 @@ markers-*.txt
 eqfx*.png
 multifx*.png
 hardfx*.png
+/online-payload-*/
+/online-test-*/
+install-dependencies.log
