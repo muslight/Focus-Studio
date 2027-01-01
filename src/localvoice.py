@@ -1,0 +1,262 @@
+import ctypes as C
+import json
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk
+import numpy as np
+
+home=Path(__file__).resolve().parent
+dll=C.CDLL(str(home/'FocusVoiceFX.dll'))
+ptr=C.c_void_p
+for name,res,args in [
+ ('reduction',C.c_double,[ptr]),('createVoice',ptr,[C.c_int]*3),('destroyVoice',None,[ptr]),
+ ('rnText',C.c_char_p,[ptr]),('rnState',C.c_int,[ptr]),
+ ('progress',C.c_int,[ptr,ptr]),('calibrate',None,[ptr,C.c_int]),
+ ('render',None,[ptr,ptr,ptr,C.c_uint,ptr])]:
+    fn=getattr(dll,name)
+    fn.restype=res
+    fn.argtypes=args
+
+models=['Любой микрофон • USB / XLR','FIFINE AM8','Shure MV7','RØDE PodMic','Audio-Technica AT2020','Гарнитура','Встроенный микрофон']
+tips=['Оставьте привычное расстояние до микрофона.']+['Говорите в торец с 8–15 см, немного под углом.']*3+['Говорите в переднюю сторону с 15–25 см.','Разместите капсюль сбоку от рта.','Не закрывайте микрофон у экрана.']
+errors={-2:'Мало речи. Говорите не менее трёх секунд.',-3:'Сильный фон. Подойдите ближе и повторите.',-4:'Перегрузка. Уменьшите усиление на входе.',-5:'Сигнал слишком слабый. Проверьте вход.'}
+baseline=[-65,0,0,0,-19,0,-100]
+defaults=[1,0,0,0,1,1,1,0,0,0,0,0,0,-14,3,6,122,-1]
+ranges=[(0,1)]*3+[(0,100)]+[(0,1)]*6+[(-9,9)]*3+[(-40,0),(1,10),(1,100),(30,800),(-12,0)]
+presets=['В стиле SM7B','Естественная речь','Подкаст','Радио • диктор','Ясная речь','Тёплый рассказ']
+hints=['Мягкий верх и плотный низ','Минимальная компрессия','Присутствие на 2,8 кГц','Плотная подача для эфира','Акцент на согласных','Мягкая подача для чтения']
+# EQ offsets, threshold, ratio, attack, release, ceiling
+tuning=[(0,0,0,-11,1.38,22,155,-1.5),(0,0,0,-8,1.16,28,165,-1),
+ (.6,.2,-.6,-14,1.55,18,145,-1.5),(1.6,.6,.35,-15,1.8,14,145,-1.5),
+ (-1.6,.7,1.2,-11,1.3,18,130,-1), (1.7,.1,-1.5,-12,1.35,25,180,-1.5)]
+def params(values,profile=baseline,index=0):
+    v=list(values)
+    p=list(profile)
+    if index:
+        bass,mid,high,th,ratio,attack,release,cap=tuning[index]
+        if not v[7]:
+            p[2]+=bass;p[3]+=high
+            v[7]=1;v[10:13]=[p[2],mid,p[3]]
+        if not v[8]:v[8]=1;v[13:17]=[th,ratio,attack,release]
+        if not v[9]:v[9]=1;v[17]=cap
+    return (C.c_double*26)(*v,*p,int(index==2 and values[4] and not values[7]))
+
+
+class Engine:
+    def __init__(self,rate,nc,rn):
+        self.rate=rate
+        self.handle=dll.createVoice(rate,nc,int(rn))
+        if not self.handle:raise ValueError('Нужны 44,1 или 48 кГц')
+    def run(self,data,settings):
+        y=data.T.copy(order='C')
+        render=dll.renderStudio if hasattr(settings,"fx") else dll.render
+        render(self.handle,y.ctypes.data,y[1].ctypes.data if len(y)==2 else None,len(data),settings,*([settings.fx] if hasattr(settings,"fx") else []))
+        return y.T
+    def close(self):
+        if self.handle:dll.destroyVoice(self.handle);self.handle=None
+
+class VoicePanel:
+    def __init__(self,rack,mic,bg,fg,accent,card,path=home/'localvoice.json'):
+        self.mic,self.path=mic,path
+        self.engine=None
+        self.busy=False
+        self.profiles={}
+        self.key=None
+        self.saved=None
+        self.index=0
+        self.bank={}
+        self.preset=tk.StringVar(value=presets[0])
+        try:
+            d=json.loads(path.read_text('utf8'))
+            if isinstance(d,dict) and isinstance(d.get('profiles'),dict):self.profiles=d['profiles']
+            else:d={}
+        except (OSError,ValueError):d={}
+        self.enabled=tk.BooleanVar(value=d.get('enabled',True))
+        self.rn=tk.BooleanVar(value=d.get('rn',False))
+        self.stereo=tk.BooleanVar(value=d.get('stereo',False))
+        self.v=[(tk.IntVar if i<10 else tk.DoubleVar)(value=x) for i,x in enumerate(defaults)]
+        box=tk.Frame(rack,bg=bg)
+        rack.add(box,text='LocalVoice')
+        def line(parent,text,color=fg):
+            w=tk.Label(parent,text=text,wraplength=550,justify='left',bg=bg,fg=color)
+            w.pack(anchor='w',padx=16,pady=3)
+            return w
+        def check(parent,text,var):
+            w=tk.Checkbutton(parent,text=text,variable=var,bg=bg,fg=fg,activebackground=card,activeforeground=accent,disabledforeground='#adb7c1',selectcolor=bg)
+            w.pack(anchor='w',padx=13,pady=1)
+            return w
+        self.mode=check(box,'Обработка LocalVoice',self.enabled)
+        self.note=line(box,'',accent)
+        pages=self.pages=ttk.Notebook(box)
+        pages.pack(fill='both',expand=True,padx=8)
+        def page(title):
+            f=tk.Frame(pages,bg=bg)
+            pages.add(f,text=title)
+            return f
+        main=page('Профиль')
+        self.model=ttk.Combobox(main,values=models,state='readonly',width=52)
+        self.model.pack(anchor='w',padx=16,pady=6,fill='x')
+        self.model.current(0)
+        self.tip=line(main,'')
+        self.start=tk.Button(main,text='Настроить по голосу  •  22 с',command=self.listen,bg='#176099',fg=fg,relief='flat',pady=6)
+        self.start.pack(fill='x',padx=16,pady=5)
+        self.bar=ttk.Progressbar(main,maximum=22,style='Horizontal.TProgressbar')
+        self.bar.pack(fill='x',padx=16)
+        self.msg=line(main,'Сначала 2 с тишины, затем 20 с обычной речи.',accent)
+        self.result=line(main,'')
+        self.warm=check(main,'Тембр SM7B и выравнивание расстояния',self.v[0])
+        self.level=check(main,'Выравнивание расстояния',self.v[1])
+        check(main,'До  •  исходный сигнал без лимитера',self.v[2])
+        strip=tk.Frame(main,bg='#202225')
+        strip.pack(fill='x',padx=16,pady=(14,4))
+        self.readouts=[]
+        for i,name in enumerate(['Порог','Сжатие','Атака','Возврат','Потолок']):
+            strip.columnconfigure(i,weight=1,uniform='dynamics')
+            tk.Label(strip,text=name,fg='#adb7c1',bg=strip['bg']).grid(row=0,column=i,pady=(8,0))
+            value=tk.Label(strip,text='',fg=accent,bg=strip['bg'],font=('Consolas',11))
+            value.grid(row=1,column=i,pady=(0,8))
+            self.readouts.append(value)
+        self.detail=line(main,'')
+        noise=page('Шум и щелчки')
+        self.rnb=check(noise,'RNNoise  •  локальное подавление шума',self.rn)
+        self.st=check(noise,'Стереовход и выход  •  только для двухканальных устройств',self.stereo)
+        self.info=line(noise,'',accent)
+        def scale(parent,i,label,step=1):
+            a,b=ranges[i]
+            w=tk.Scale(parent,variable=self.v[i],label=label,resolution=step,from_=a,to=b,orient='horizontal',bg=card,fg=fg,troughcolor='#17191b',highlightthickness=0,bd=0,sliderrelief="flat",activebackground=accent,sliderlength=16,width=12,length=510)
+            w.pack(anchor='w',padx=16,pady=4,fill='x')
+        scale(noise,3,'Щелчки клавиатуры и мыши, %')
+        line(noise,'0 % выключает фильтр. Попробуйте 65 %. Задержка около 11 мс. RNNoise добавляет ещё около 30 мс.')
+        for j,(title,items) in enumerate([
+          ('EQ',[(10,'Низ, дБ',.5),(11,'Середина, дБ',.5),(12,'Верх, дБ',.5)]),
+          ('Компрессор',[(13,'Порог, дБFS',.5),(14,'Коэффициент',.01),(15,'Атака, мс',1),(16,'Восстановление, мс',1)]),
+          ('Лимитер',[(17,'Потолок, дБFS',.1)])]):
+            f=page(title)
+            tk.Button(f,text=['Открыть параметрический EQ','Открыть многополосный компрессор','Открыть жёсткий лимитер'][j],command=lambda j=j:self.fx.open(j),bg='#176099',fg='white',relief='flat',pady=5).pack(fill='x',padx=16,pady=4)
+            check(f,title+' включён',self.v[4+j])
+            check(f,'Ручная настройка',self.v[7+j])
+            line(f,'В автоматическом режиме ползунки не влияют на звук.',accent)
+            for args in items:scale(f,*args)
+        from loud_editor import Editor
+        self.editor=Editor(f,self,dll,Engine,self.path.with_name('loudmax.json'))
+        from studio_fx import Rack
+        self.fx=Rack(self,dll,self.path.with_name('studio_fx.json'),main)
+        self.update()
+    def snapshot(self):
+        vals=[v.get() for v in self.v]
+        vals[2]=0
+        return vals
+    def load_preset(self,i,reset=False):
+        self.index=i
+        self.preset.set(presets[i])
+        vals=defaults.copy()
+        vals[:2]=[int(i==0),int(i!=0)]
+        vals[10:]=tuning[i]
+        saved=self.bank.get(str(i))
+        if not reset and isinstance(saved,list) and len(saved)==18 and all(type(x) in (float,int) and a<=x<=b for x,(a,b) in zip(saved,ranges)):vals=saved
+        for v,x in zip(self.v,vals):v.set(int(x) if isinstance(v,tk.IntVar) else x)
+        self.v[2].set(0)
+        if i:self.warm.pack_forget();self.v[0].set(0)
+        else:self.warm.pack(before=self.level,anchor='w',padx=13,pady=1)
+    def choose(self,i,reset=False):
+        self.bank[str(self.index)]=self.snapshot()
+        self.load_preset(i,reset)
+        self.update()
+    def change(self):
+        key=(self.mic.get(),self.model.current())
+        if self.key==key:return
+        if self.key is not None:
+            self.bank[str(self.index)]=self.snapshot()
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile)
+        if self.key is None or self.key[0]!=key[0]:
+            self.model.current(next((i for i,m in enumerate(models[1:5],1) if m.split()[-1].lower() in key[0].lower()),0))
+            try:self.model.current(models.index(self.profiles.get(key[0],{}).get('model')))
+            except (ValueError,AttributeError):pass
+        self.key=(key[0],self.model.current())
+        self.tip.config(text=tips[self.key[1]])
+        self.id=json.dumps(self.key,ensure_ascii=False)
+        self.msg.config(text='Сначала 2 с тишины, затем 20 с обычной речи.')
+        self.bar['value']=0
+        record=self.profiles.get(self.id,{})
+        if not isinstance(record,dict):record={}
+        def valid(arr,limits):
+            return isinstance(arr,list) and len(arr)==len(limits) and all(type(x) in (float,int) and a<=x<=b for x,(a,b) in zip(arr,limits))
+        self.bank=record.get('bank',{'0':record.get('values')})
+        if not isinstance(self.bank,dict):self.bank={}
+        i=record.get('index',0)
+        self.load_preset(i if type(i)==int and 0<=i<len(presets) else 0)
+        p=record.get('profile')
+        self.profile=p if valid(p,[(-90,-20),(-18,18),(-5,4),(-4,5),(-75,0),(0,130),(-100,30)]) else None
+        self.describe()
+    def describe(self):
+        p=self.profile
+        if p:
+            hint='Уменьшите вход.' if p[6]>-1 else 'Тихий вход.' if p[4]<-39 else 'Заметный фон.' if p[5]<18 else 'Хороший сигнал.'
+            text=f'{hint} Фон {p[0]:.0f} дБFS • усиление {p[1]:+.1f} дБ • сигнал/шум {p[5]:.0f} дБ'
+        else:text='Пока без индивидуальной калибровки'
+        self.result.config(text=text)
+    def listen(self):
+        if not self.engine:
+            self.msg.config(text='Включите LocalVoice и запустите звук на вкладке «Микрофон».');return
+        self.busy=not self.busy
+        dll.calibrate(self.engine.handle,1 if self.busy else 2)
+        self.bar['value']=0
+        self.msg.config(text='Тишина • 2 с' if self.busy else 'Отменено')
+    def stop(self):
+        self.editor.close()
+        if self.engine:
+            if self.busy:self.update()
+            self.engine.close()
+            self.engine=None
+        if self.busy:self.msg.config(text='Калибровка прервана')
+        self.busy=False
+        self.lock(False)
+    def lock(self,on):
+        self.editor.lock(on)
+        for w in (self.mode,self.rnb,self.st):w.config(state='disabled' if on else 'normal')
+        for w in (self.mic,self.model):w.config(state='disabled' if on else 'readonly')
+    def update(self):
+        self.change()
+        if self.busy:
+            arr=(C.c_double*7)()
+            n=dll.progress(self.engine.handle,arr)
+            self.bar['value']=max(n,0)
+            if n==22:
+                self.profile=list(arr)
+                self.describe()
+                self.msg.config(text='Готово • профиль применён')
+                self.busy=False
+            elif n<0:
+                self.busy=False
+                self.msg.config(text=errors.get(n,'Отменено'))
+            else:self.msg.config(text=f'Тишина • ещё {2-n} с' if n<2 else f'Говорите как обычно • ещё {22-n} с')
+        self.level.config(state='disabled' if self.v[0].get() else 'normal',text='Выравнивать и без SM7B' if self.v[0].get() else 'Выравнивать близкую и далёкую речь')
+        self.start.config(text='Отменить' if self.busy else 'Настроить по голосу  •  22 с')
+        vals=[v.get() for v in self.v]
+        self.fx.sync()
+        next_settings=params(vals,self.profile or baseline,self.index)
+        next_settings.fx=self.fx.settings
+        self.settings=next_settings
+        _,multi,hard=next_settings.fx[:3]
+        self.note.config(text=(presets[self.index]+'  •  '+('До' if vals[2] else 'После') if self.enabled.get() else 'Обычные эффекты Focus')+('   /   Для смены цепочки остановите звук' if self.engine or not self.enabled.get() else '   /   Выключите для классической цепочки Focus'))
+        self.info.config(text=dll.rnText(self.engine.handle).decode() if self.engine else 'Формат и RNNoise выбираются до запуска звука.')
+        th,ratio,attack,release=vals[13:17] if vals[8] else tuning[self.index][3:7]
+        cap=vals[17] if vals[9] else tuning[self.index][7]
+        if self.index==0 and not vals[0] and not vals[9]:cap=-1
+        if hard:cap=next_settings.fx[73]
+        if self.editor.on.get():cap=self.editor.values[1]*30-30
+        for j,(w,text) in enumerate(zip(self.readouts,[f'{th:g} dB',f'{ratio:g}:1',f'{attack:g} мс',f'{release:g} мс',f'{cap:g} dB'])):
+            w.config(text=text if ((vals[5] and not multi) if j<4 else (vals[6] or hard or self.editor.on.get())) and not vals[2] and self.enabled.get() else '—')
+        self.detail.config(text=('Компрессор  /  '+('4 полосы' if multi else 'ручной' if vals[8] else 'авто')+'      Лимитер  /  '+('жёсткий' if hard else 'LoudMax' if self.editor.on.get() else 'ручной' if vals[9] else 'авто')) if not vals[2] and self.enabled.get() else 'Цепочка LocalVoice отключена')
+        vals[2]=0
+        state=(self.key,vals,self.profile,self.enabled.get(),self.rn.get(),self.stereo.get(),self.index)
+        if self.saved!=state and self.key[0]:
+            self.bank[str(self.index)]=vals
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile)
+            self.profiles[self.key[0]]=dict(model=self.model.get())
+            try:
+                tmp=self.path.with_suffix('.tmp')
+                tmp.write_text(json.dumps(dict(profiles=self.profiles,enabled=state[3],rn=state[4],stereo=state[5]),ensure_ascii=False,indent=2),'utf8')
+                tmp.replace(self.path)
+                self.saved=state
+            except OSError:self.result.config(text='Не удалось сохранить профиль. Проверьте доступ к папке.')

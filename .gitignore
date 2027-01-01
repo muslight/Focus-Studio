@@ -1,0 +1,31 @@
+# Personal and local output
+/private/
+/src/private/
+/runtime/
+/stage-*/
+/outputs/
+/Rebuilt/
+/dist/
+/build/
+*.zip
+*.exe
+*.dll
+*.pyd
+*.obj
+*.res
+*.exp
+*.lib
+*.pyc
+__pycache__/
+.env
+.env.*
+workspace.json
+localvoice.json
+profiles.json
+studio_fx.json
+*.wav
+markers-*.txt
+# Local testing screenshots
+eqfx*.png
+multifx*.png
+hardfx*.png
