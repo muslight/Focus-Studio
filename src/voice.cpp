@@ -87,6 +87,10 @@ struct Voice {
   if(stage && (stage->frames*100!=sr || stage->host.channels!=nc)){
    stage=nullptr;rn.state=-5;announce(status.load());
   }
+  if(stage){
+   int settings=rn.manual.load(std::memory_order_relaxed);
+   stage->mix=settings&255;stage->protection=settings>>8;
+  }
   int cmd=command.exchange(0);
   if(cmd==2){measuring=false;announce(-1);}
   if(cmd==1 || (rate!=sr && measuring)){
@@ -227,6 +231,9 @@ API int attachLoud(Voice* v,const wchar_t* path){
 }
 API void destroyVoice(Voice* v){delete v;}
 API const char* rnText(Voice* v){return v->rn.text();}
+API void rnSetMix(Voice* v,int amount,int speech){
+ if(v)v->rn.manual.store(clamp(amount,0,100)|(clamp(speech,0,100)<<8),std::memory_order_relaxed);
+}
 API int rnState(Voice* v){return v->rn.state;}
 API void calibrate(Voice* v,int cmd){v->status=cmd==1?0:-1;v->command=cmd;}
 API int progress(Voice* v,double* values){

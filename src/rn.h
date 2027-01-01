@@ -122,6 +122,8 @@ struct RnStage{
  int pos=0,frames=480;
  float packet[2][480]{},output[2][480]{},in48[2][480]{},wet[2][480]{};
  float original[2][480]{};
+ float current=-1,confidence=0;
+ int mix=85,protection=0;
 
  int init(int sr,int channels){
   if(sr!=44100 && sr!=48000)return -1;
@@ -135,24 +137,37 @@ struct RnStage{
   if(++pos<frames)return true;
   pos=0;
   if(frames==441)up.run(packet,in48);else memcpy(in48,packet,sizeof packet);
+  float speech=0;
   for(int c=0;c<host.channels;c++){
    float pcm[480];
    for(int i=0;i<480;i++)pcm[i]=32768.f*in48[c][i];
-   rnnoise_process_frame(host.state[c],wet[c],pcm);
+   float detected=rnnoise_process_frame(host.state[c],wet[c],pcm);
+   if(std::isfinite(detected)&&detected>speech)speech=detected;
+  }
+  // Linked control: reduce suppression only during likely speech. No gate.
+  confidence+=(speech-confidence)*(speech>confidence?.48f:.055f);
+  float target=(mix/100.f)*(1.f-.6f*(protection/100.f)*confidence);
+  if(current<0)current=target;
+  float next=current+.35f*(target-current);
+  if(fabs(target-next)<.0001f)next=target;
+  for(int c=0;c<host.channels;c++){
    for(int i=0;i<480;i++){
     float y=wet[c][i]/32768.f;
     if(!std::isfinite(y)||fabs(y)>32)return false;
     // One hop of analysis delay. Retain weak consonants without a VAD gate.
-    wet[c][i]=.85f*y+.15f*original[c][i];
+    float a=current+(next-current)*((i+1)/480.f);
+    wet[c][i]=a*y+(a==.85f?.15f:1.f-a)*original[c][i];
     original[c][i]=in48[c][i];
    }
   }
+  current=next;
   if(host.channels==1)memcpy(wet[1],wet[0],sizeof wet[0]);
   if(frames==441)down.run(wet,output);else memcpy(output,wet,sizeof output);
   return true;
  }
 };
 struct RnControl{
+ std::atomic<int> manual{85};
  std::mutex guard;
  std::unique_ptr<RnStage> active;
  std::atomic<int> state{},configuredRate{};

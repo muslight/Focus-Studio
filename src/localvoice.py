@@ -10,6 +10,7 @@ dll=C.CDLL(str(home/'FocusVoiceFX.dll'))
 ptr=C.c_void_p
 for name,res,args in [
  ('reduction',C.c_double,[ptr]),('createVoice',ptr,[C.c_int]*3),('destroyVoice',None,[ptr]),
+ ('rnSetMix',None,[ptr,C.c_int,C.c_int]),
  ('rnText',C.c_char_p,[ptr]),('rnState',C.c_int,[ptr]),
  ('progress',C.c_int,[ptr,ptr]),('calibrate',None,[ptr,C.c_int]),
  ('render',None,[ptr,ptr,ptr,C.c_uint,ptr])]:
@@ -73,6 +74,8 @@ class VoicePanel:
         except (OSError,ValueError):d={}
         self.enabled=tk.BooleanVar(value=d.get('enabled',True))
         self.rn=tk.BooleanVar(value=d.get('rn',False))
+        self.rn_mix=tk.IntVar(value=85)
+        self.rn_speech=tk.IntVar(value=0)
         self.stereo=tk.BooleanVar(value=d.get('stereo',False))
         self.v=[(tk.IntVar if i<10 else tk.DoubleVar)(value=x) for i,x in enumerate(defaults)]
         box=tk.Frame(rack,bg=bg)
@@ -119,6 +122,13 @@ class VoicePanel:
         self.detail=line(main,'')
         noise=page('Шум и щелчки')
         self.rnb=check(noise,'RNNoise  •  встроенное подавление шума',self.rn)
+        for var,caption in [(self.rn_mix,'Сила шумоподавления, %'),(self.rn_speech,'Сохранение голоса, %')]:
+            slider=tk.Scale(noise,variable=var,label=caption,from_=0,to=100,resolution=1,orient='horizontal',bg=card,fg=fg,troughcolor='#17191b',highlightthickness=0,bd=0,sliderrelief='flat',activebackground=accent,sliderlength=16,width=12,length=510,command=lambda _:self.apply_rn())
+            slider.pack(anchor='w',padx=16,pady=3,fill='x')
+        row=tk.Frame(noise,bg=bg);row.pack(fill='x',padx=16,pady=4)
+        for label,a,b in [('Мягко',55,65),('Баланс',75,35),('Сильнее',95,15),('Сброс • 85 / 0',85,0)]:
+            tk.Button(row,text=label,command=lambda a=a,b=b:self.set_rn(a,b),bg=card,fg=fg,relief='flat',activebackground=accent,pady=4).pack(side='left',fill='x',expand=True,padx=2)
+        line(noise,'Сила 0 % оставляет исходный звук с той же задержкой. Сохранение голоса ослабляет фильтр во время речи. Настройки сохраняются для этого микрофона.')
         self.st=check(noise,'Стереовход и выход  •  только для двухканальных устройств',self.stereo)
         self.info=line(noise,'',accent)
         def scale(parent,i,label,step=1):
@@ -142,6 +152,10 @@ class VoicePanel:
         from studio_fx import Rack
         self.fx=Rack(self,dll,self.path.with_name('studio_fx.json'),main)
         self.update()
+    def apply_rn(self):
+        if self.engine:dll.rnSetMix(self.engine.handle,self.rn_mix.get(),self.rn_speech.get())
+    def set_rn(self,a,b):
+        self.rn_mix.set(a);self.rn_speech.set(b);self.apply_rn()
     def snapshot(self):
         vals=[v.get() for v in self.v]
         vals[2]=0
@@ -167,7 +181,7 @@ class VoicePanel:
         if self.key==key:return
         if self.key is not None:
             self.bank[str(self.index)]=self.snapshot()
-            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile)
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get())
         if self.key is None or self.key[0]!=key[0]:
             self.model.current(next((i for i,m in enumerate(models[1:5],1) if m.split()[-1].lower() in key[0].lower()),0))
             try:self.model.current(models.index(self.profiles.get(key[0],{}).get('model')))
@@ -181,6 +195,9 @@ class VoicePanel:
         if not isinstance(record,dict):record={}
         def valid(arr,limits):
             return isinstance(arr,list) and len(arr)==len(limits) and all(type(x) in (float,int) and a<=x<=b for x,(a,b) in zip(arr,limits))
+        for var,k,default in [(self.rn_mix,'rnMix',85),(self.rn_speech,'rnSpeech',0)]:
+            x=record.get(k,default)
+            var.set(x if type(x)==int and 0<=x<=100 else default)
         self.bank=record.get('bank',{'0':record.get('values')})
         if not isinstance(self.bank,dict):self.bank={}
         i=record.get('index',0)
@@ -239,7 +256,13 @@ class VoicePanel:
         self.settings=next_settings
         _,multi,hard=next_settings.fx[:3]
         self.note.config(text=(presets[self.index]+'  •  '+('До' if vals[2] else 'После') if self.enabled.get() else 'Обычные эффекты Focus')+('   /   Для смены цепочки остановите звук' if self.engine or not self.enabled.get() else '   /   Выключите для классической цепочки Focus'))
-        self.info.config(text=dll.rnText(self.engine.handle).decode() if self.engine else 'Формат и RNNoise выбираются до запуска звука.')
+        self.apply_rn()
+        status=dll.rnText(self.engine.handle).decode() if self.engine else 'Включение RNNoise и стерео — до запуска звука.'
+        if self.engine and dll.rnState(self.engine.handle)>0:
+            if vals[2]:status='RNNoise • обход в режиме «До»'
+            elif not self.rn_mix.get():status='RNNoise • 0 % • без подавления, задержка около 20 мс'
+            else:status=f'RNNoise работает · {self.rn_mix.get()} % · защита {self.rn_speech.get()} % · встроен · '+('стерео' if self.stereo.get() else 'моно')
+        self.info.config(text=status)
         th,ratio,attack,release=vals[13:17] if vals[8] else tuning[self.index][3:7]
         cap=vals[17] if vals[9] else tuning[self.index][7]
         if self.index==0 and not vals[0] and not vals[9]:cap=-1
@@ -249,10 +272,10 @@ class VoicePanel:
             w.config(text=text if ((vals[5] and not multi) if j<4 else (vals[6] or hard or self.editor.on.get())) and not vals[2] and self.enabled.get() else '—')
         self.detail.config(text=('Компрессор  /  '+('4 полосы' if multi else 'ручной' if vals[8] else 'авто')+'      Лимитер  /  '+('жёсткий' if hard else 'LoudMax' if self.editor.on.get() else 'ручной' if vals[9] else 'авто')) if not vals[2] and self.enabled.get() else 'Цепочка LocalVoice отключена')
         vals[2]=0
-        state=(self.key,vals,self.profile,self.enabled.get(),self.rn.get(),self.stereo.get(),self.index)
+        state=(self.key,vals,self.profile,self.enabled.get(),self.rn.get(),self.stereo.get(),self.index,self.rn_mix.get(),self.rn_speech.get())
         if self.saved!=state and self.key[0]:
             self.bank[str(self.index)]=vals
-            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile)
+            self.profiles[self.id]=dict(bank=self.bank,index=self.index,profile=self.profile,rnMix=self.rn_mix.get(),rnSpeech=self.rn_speech.get())
             self.profiles[self.key[0]]=dict(model=self.model.get())
             try:
                 tmp=self.path.with_suffix('.tmp')

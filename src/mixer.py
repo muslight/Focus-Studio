@@ -97,8 +97,8 @@ class Mixer:
         self.hint.config(text=hints[i] if on else 'Активна цепочка Focus')
         self.ab.config(text='Вернуть обработку' if dry else 'Слушать оригинал',state='normal' if on else 'disabled',bg='#1e527b' if dry else card)
         eq,multi,hard=v.fx.settings[:3]
-        for (led,t),state,s in zip(self.rows,[vals[3],v.rn.get() and (not v.engine or v.info.cget('text').startswith('RNNoise работает')),eq or vals[4],vals[0] or vals[1],multi or vals[5],hard or vals[6] or v.editor.on.get()],
-          [f'{vals[3]} %','встроен','парам.' if eq else 'ручн.' if vals[7] else 'авто','авто','4 полосы' if multi else f'{(vals[14] if vals[8] else tuning[i][4]):g}:1','жёсткий' if hard else 'LoudMax' if v.editor.on.get() else f'{(vals[17] if vals[9] else -1 if i==0 and not vals[0] else tuning[i][7]):g} dB']):
+        for (led,t),state,s in zip(self.rows,[vals[3],v.rn.get() and v.rn_mix.get() and (not v.engine or v.info.cget('text').startswith('RNNoise работает')),eq or vals[4],vals[0] or vals[1],multi or vals[5],hard or vals[6] or v.editor.on.get()],
+          [f'{vals[3]} %',f'{v.rn_mix.get()} %','парам.' if eq else 'ручн.' if vals[7] else 'авто','авто','4 полосы' if multi else f'{(vals[14] if vals[8] else tuning[i][4]):g}:1','жёсткий' if hard else 'LoudMax' if v.editor.on.get() else f'{(vals[17] if vals[9] else -1 if i==0 and not vals[0] else tuning[i][7]):g} dB']):
             active=on and state and not dry
             led.config(fg=green if active else '#55585c')
             t.config(text=s if active else '—')

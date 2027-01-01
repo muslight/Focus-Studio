@@ -92,7 +92,8 @@ def ui():
         assert np.isfinite(out).all() and out.any()
         ns['toggle']()
         v.enabled.set(True)
-        v.rn.set(True);v.stereo.set(True)
+        assert v.rn_mix.get()==85 and v.rn_speech.get()==0
+        v.set_rn(73,51);v.rn.set(True);v.stereo.set(True)
         ns['gain'].set(7);ns['offset'].set(-13);ns['block'].current(2)
         ns['sliders'][3].set(-5)
         for i in range(6):
@@ -108,6 +109,7 @@ def ui():
     def reopen(root):
         root.withdraw()
         v=ns['voice']
+        assert (v.rn_mix.get(),v.rn_speech.get())==(73,51)
         assert v.index==2 and v.rn.get() and v.stereo.get() and not v.v[2].get()
         assert v.profile and v.model.current()==1
         assert ns['stream'] is None and ns['gain'].get()==7 and ns['offset'].get()==-13
@@ -121,13 +123,15 @@ def ui():
         assert v.settings[25]==1 and not v.v[8].get() and v.profile
         v.choose(4);assert v.v[10].get()==0 and v.v[3].get()==14
         v.model.current(0);v.update();assert not v.profile
+        assert (v.rn_mix.get(),v.rn_speech.get())==(85,0)
         v.model.current(1);v.update();assert v.index==4 and v.profile
+        assert (v.rn_mix.get(),v.rn_speech.get())==(73,51)
         ns['toggle']()
         s=ns['stream']
         assert s.channels==(2,2) and dll.rnState(v.engine.handle)==2
         a=np.zeros((480,2),'f');out=a.copy()
         for i in range(12):
-            v.choose(i%6)
+            v.choose(i%6);v.set_rn(i*9,100-i*9);v.update();assert ns["stream"] is s
             s.callback(a,out,480,None,False)
             assert np.isfinite(out).all()
         ns['toggle']()

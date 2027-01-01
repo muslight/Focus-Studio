@@ -374,7 +374,9 @@ if __name__=='__main__':
                     samples.put((np.zeros_like(raw) if muted else raw.copy(),wet.copy()))
                     remaining-=count
             try:
-                if local:voice.engine=Engine(rate,nc,voice.rn.get())
+                if local:
+                    voice.engine=Engine(rate,nc,voice.rn.get())
+                    voice.apply_rn()
                 if local and voice.editor.on.get() and not voice.editor.attach(voice.engine):
                     voice.stop();select_stage(4)
                     from tkinter import messagebox
