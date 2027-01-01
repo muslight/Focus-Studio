@@ -1,4 +1,4 @@
-; Windows 11 amd64 component draft. It does not target a physical device.
+; Focus Capture APO component. Requires a separate device-specific extension and Microsoft signature.
 [Version]
 Signature="$Windows NT$"
 Class=AudioProcessingObject
@@ -12,7 +12,7 @@ PnpLockdown=1
 %Provider%=Models,NTamd64.10.0...22000
 
 [Models.NTamd64.10.0...22000]
-%Title%=Capture,APO\VEN_FOCUS&CID_FOCUSCAPTURE013
+%Title%=Capture,SWC\VEN_FOCUS&CID_FOCUSCAPTURE013
 
 [SourceDisksNames]
 1=%Title%,,,
@@ -24,10 +24,9 @@ Payload=13
 FocusCapture.dll
 [Capture.NT]
 CopyFiles=Payload
+AddReg=LocalClass,Properties
 [Capture.NT.Services]
 AddService=,2
-[Capture.NT.HW]
-AddReg=LocalClass,Properties
 [LocalClass]
 HKR,Classes\CLSID\%Id%,,,%Title%
 HKR,Classes\CLSID\%Id%\InProcServer32,,0x00020000,"%13%\FocusCapture.dll"

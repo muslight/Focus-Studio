@@ -1,0 +1,44 @@
+[Version]
+Signature="$Windows NT$"
+Class=Extension
+ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+Provider=%Provider%
+ExtensionId=@@EXTENSION_ID@@
+DriverVer=01/01/2027,0.13.2.0
+CatalogFile=FocusCaptureExtension.cat
+PnpLockDown=1
+[Manufacturer]
+%Provider%=Models,NTamd64.10.0...22621
+[Models.NTamd64.10.0...22621]
+%Title%=FocusExt,@@HARDWARE_ID@@
+[FocusExt.NT]
+[FocusExt.NT.Components]
+AddComponent=FocusCapture,,FocusComponent
+[FocusComponent]
+ComponentIDs=VEN_FOCUS&CID_FOCUSCAPTURE013
+Description="Focus Studio Capture APO"
+[FocusExt.NT.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,%TopologyRef%,FocusCaptureInterface
+AddInterface=%KSCATEGORY_TOPOLOGY%,%TopologyRef%,FocusCaptureInterface
+[FocusCaptureInterface]
+AddReg=FocusCaptureFx
+[FocusCaptureFx]
+HKR,FX\0\%Context%,%PKEY_FX_Association%,,%Association%
+HKR,FX\0,%PKEY_CompositeFX_StreamEffectClsid%,0x00010008,%Context%
+HKR,FX\0,%PKEY_SFX_ProcessingModes_Supported_For_Streaming%,0x00010008,%DefaultMode%,%CommMode%
+HKR,FX\0\%Context%\Default,%Marker%,0x00010001,1
+HKR,FX\0\%Context%\User,,,
+[Strings]
+Provider="Focus Studio"
+Title="Focus Studio Capture APO Extension"
+TopologyRef="@@TOPOLOGY_REFERENCE@@"
+Association="@@ASSOCIATION@@"
+Context="{7D80B236-535F-468F-A5FB-A9C07703A6E9}"
+Marker="{7D80B236-535F-468F-A5FB-A9C07703A6E9},3"
+PKEY_FX_Association="{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},0"
+PKEY_CompositeFX_StreamEffectClsid="{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},13"
+PKEY_SFX_ProcessingModes_Supported_For_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},5"
+DefaultMode="{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
+CommMode="{98951333-B9CD-48B1-A0A3-FF40682D73F7}"
+KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"

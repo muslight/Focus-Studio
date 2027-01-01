@@ -98,7 +98,7 @@ class VoicePanel:
             else:d={}
         except (OSError,ValueError):d={}
         self.enabled=tk.BooleanVar(value=d.get('enabled',True))
-        self.rn=tk.BooleanVar(value=d.get('rn',False))
+        self.rn=tk.BooleanVar(value=d.get('rn',True))
         self.rn_mix=tk.IntVar(value=85)
         self.rn_speech=tk.IntVar(value=0)
         self.vad=tk.BooleanVar(value=False)
@@ -179,7 +179,7 @@ class VoicePanel:
             tk.Button(row,text=label,command=lambda a=a,b=b:self.set_rn(a,b),bg=card,fg=fg,relief='flat',activebackground=accent,pady=4).pack(side='left',fill='x',expand=True,padx=2)
         line(noise,'Сила 0 % оставляет исходный звук с той же задержкой. Сохранение голоса ослабляет фильтр во время речи. Настройки сохраняются для этого микрофона.')
         self.channels(noise)
-        tk.Button(noise,text='Сохранить профиль для Focus Direct  •  VST2',command=self.export_direct,bg=card,fg=fg,relief='flat',pady=4).pack(fill='x',padx=16,pady=2)
+        # Focus APO profile is saved from the system device selector.
         self.info=line(noise,'',accent)
         def scale(parent,i,label,step=1):
             a,b=ranges[i]

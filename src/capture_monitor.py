@@ -3,11 +3,11 @@ No Windows device registration, VAC, or separate capture stream is needed.
 The fast mode masks buffering effects without changing the saved profile.
 """
 import ctypes as C
-MODES=('Обычный Focus / VAC','Focus Capture — быстрый','Focus Capture — полный')
+MODES=('Системный APO','Проверка — быстрый режим','Проверка — полный режим')
 def is_virtual_route(name):
     s=name.casefold()
-    return ('virtual audio cable' in s or 'virtual audio cab' in s or
-            ('cable' in s and ('input' in s or 'vb-audio' in s)))
+    return ('focus capture' in s or 'nvidia broadcast' in s or 'virtual audio cable' in s or 'virtual audio cab' in s or
+            ('cable' in s and ('input' in s or 'vb-audio' in s)) or any(x in s for x in ('stereo mix','стерео микшер','стереомикшер','loopback','what u hear','what you hear')))
 def effective_settings(settings,fast):
     if not fast:return settings
     result=(C.c_double*len(settings))(*settings)

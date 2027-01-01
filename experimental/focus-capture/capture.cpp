@@ -6,17 +6,20 @@
 #include <audioenginebaseapo.h>
 #include <baseaudioprocessingobject.h>
 #include <propsys.h>
+#include <mmdeviceapi.h>
+#include <propvarutil.h>
+#include <wrl/client.h>
 #include "voice_core.h"
 static const CLSID id={0x7d80b236,0x535f,0x468f,{0xa5,0xfb,0xa9,0xc0,0x77,0x03,0x86,0xe9}};
 static CRegAPOProperties<1> props(id,L"Focus Studio Capture",L"Focus Studio",0,13,__uuidof(IAudioProcessingObject),APO_FLAG_DEFAULT);
 static atomic<long> objects{0};
-class Capture final: public CBaseAudioProcessingObject,public IAudioSystemEffects {
+class Capture final: public CBaseAudioProcessingObject,public IAudioSystemEffects2 {
  atomic<ULONG> refs{1};
  unique_ptr<Voice> v;
  UINT32 channels=0,rate=0,frames=0;
  double params[26]={1,0,0,0,1,1,1,0,0,0,0,0,0,-14,3,6,122,-1,-65,0,0,0,-19,0,-100,0};
  int source=0,amount=100,protect=0,vad=0;
- bool noise=false;
+ bool noise=false, profileValid=false;
  HNSTIME latency=0;
  void readProfile(IPropertyStore* store){
   // Property 1 is the Focus Direct v1 snapshot. Property 2 enables full DSP.
@@ -33,6 +36,7 @@ class Capture final: public CBaseAudioProcessingObject,public IAudioSystemEffect
    for(int i=1;i<=8;i++)valid&=isfinite(cfg[i])&&cfg[i]>=0&&cfg[i]<=limits[i-1]&&floor(cfg[i])==cfg[i];
    for(int i=0;i<26;i++)valid&=isfinite(cfg[9+i])&&cfg[9+i]>=lo[i]&&cfg[9+i]<=hi[i];
    if(valid){
+    profileValid=true;
     copy_n(cfg+9,26,params);source=int(cfg[1]);
     if(!full)params[3]=0;
     noise=full&&cfg[2]&&cfg[3];
@@ -44,7 +48,7 @@ class Capture final: public CBaseAudioProcessingObject,public IAudioSystemEffect
  }
  HRESULT prepare(){
   v.reset();latency=0;
-  if((channels!=1&&channels!=2)||(rate!=44100&&rate!=48000))return S_OK;
+  if(!profileValid||(channels!=1&&channels!=2)||(rate!=44100&&rate!=48000))return S_OK;
   try{
    auto next=make_unique<Voice>();
    next->sr=rate;next->nc=source?1:channels;
@@ -71,8 +75,15 @@ public:
   else if(i==__uuidof(IAudioProcessingObjectRT))*p=static_cast<IAudioProcessingObjectRT*>(this);
   else if(i==__uuidof(IAudioProcessingObjectConfiguration))*p=static_cast<IAudioProcessingObjectConfiguration*>(this);
   else if(i==__uuidof(IAudioSystemEffects))*p=static_cast<IAudioSystemEffects*>(this);
+  else if(i==__uuidof(IAudioSystemEffects2))*p=static_cast<IAudioSystemEffects2*>(this);
   else {*p=nullptr;return E_NOINTERFACE;}
   AddRef();return S_OK;
+ }
+ HRESULT STDMETHODCALLTYPE GetEffectsList(LPGUID* effects,UINT* count,HANDLE) override {
+  if(!effects||!count)return E_POINTER;*effects=nullptr;*count=0;
+  if(!profileValid)return S_OK;
+  auto p=static_cast<LPGUID>(CoTaskMemAlloc(sizeof(GUID)));if(!p)return E_OUTOFMEMORY;
+  *p=id;*effects=p;*count=1;return S_OK;
  }
  HRESULT STDMETHODCALLTYPE Initialize(UINT32 n,BYTE* data) override {
   if(m_bIsInitialized)return APOERR_ALREADY_INITIALIZED;
@@ -81,6 +92,22 @@ public:
    auto a=reinterpret_cast<APOInitSystemEffects*>(data);
    if(a->APOInit.cbSize!=n||a->APOInit.clsid!=id)return E_INVALIDARG;
    readProfile(a->pAPOSystemEffectsProperties);
+   if(n==sizeof(APOInitSystemEffects2)){
+    auto a2=reinterpret_cast<APOInitSystemEffects2*>(data);
+    using Microsoft::WRL::ComPtr;
+    UINT count=0;ComPtr<IMMDevice> endpoint;
+    if(a2->pDeviceCollection&&SUCCEEDED(a2->pDeviceCollection->GetCount(&count))&&count&&
+       SUCCEEDED(a2->pDeviceCollection->Item(count-1,&endpoint))){
+     ComPtr<IMMEndpoint> ep;EDataFlow flow=eRender;
+     if(SUCCEEDED(endpoint.As(&ep))&&SUCCEEDED(ep->GetDataFlow(&flow))&&flow==eCapture){
+      PROPVARIANT activation{};ComPtr<IAudioSystemEffectsPropertyStore> effects;ComPtr<IPropertyStore> user;
+      if(SUCCEEDED(InitPropVariantFromCLSID(id,&activation))&&
+         SUCCEEDED(endpoint->Activate(__uuidof(IAudioSystemEffectsPropertyStore),CLSCTX_INPROC_SERVER,&activation,reinterpret_cast<void**>(effects.GetAddressOf())))&&
+         SUCCEEDED(effects->OpenUserPropertyStore(STGM_READ,&user))) readProfile(user.Get());
+      PropVariantClear(&activation);
+     }else profileValid=false;
+    }
+   }
   }else if(n)return E_INVALIDARG;
   m_bIsInitialized=true;return S_OK;
  }

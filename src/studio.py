@@ -177,7 +177,7 @@ if __name__=='__main__':
     if hidden_start and tray_ok:root.withdraw()
     try:root.iconbitmap("Focus.ico")
     except tk.TclError:pass
-    root.title('FOCUS   /   Studio 0.13  •  LocalVoice + Focus Capture Preview')
+    root.title('Focus Studio')
     from mixer import shell,Mixer,bg,fg,accent,card
     from localvoice import dll
     left,side,history,headline,footer=shell(root)
@@ -257,18 +257,27 @@ if __name__=='__main__':
         return sorted(ids,key=lambda i:(preferred not in devices[i]['name'].lower(),'WASAPI' not in sd.query_hostapis(devices[i]['hostapi'])['name']))
     def names(ids):
         return [sd.query_hostapis(devices[i]['hostapi'])['name']+' • '+devices[i]['name'] for i in ids]
-    ins=choices('input','am8');outs=choices('output','cable input')
+    ins=[i for i in choices('input','am8') if not is_virtual_route(devices[i]['name'])];outs=[i for i in choices('output','realtek') if not is_virtual_route(devices[i]['name'])]
     label('01    МИКРОФОН    /    Вход',accent)
     mic=select(names(ins))
     label('Режим обработки',accent)
     capture_mode=select(MODES)
-    label('Обычный Focus: внешний маршрут VAC или выбранный выход.')
-    dest=select(['Выберите выход']+names(outs))
+    from device_selector import DeviceSelector
+    selector=None
+    def choose_apo():
+        global selector
+        if selector is not None and selector.window.winfo_exists():selector.window.lift();return
+        selector=DeviceSelector(root,storage,voice,lambda t:status.config(text=t))
+    button('Выбор устройств Windows • Focus APO',choose_apo)
+    # System mode does not select or open a playback route.
+    dest=select(['Выберите выход']+names(outs));dest.pack_forget()
     label('Focus Capture: физический выход для самопрослушивания (наушники).',accent)
     monitor_ids=[i for i in outs if not is_virtual_route(devices[i]['name'])]
     capture_output=select(['Выберите наушники']+names(monitor_ids))
+    enable_aec=check('Эхоподавление AEC при самопрослушивании (48 кГц)',True)
+    aec_runtime=None
     monitor_volume=slider('Громкость самопрослушивания, %',0,100,25)
-    capture_note=label('Без VAC • выберите наушники, затем запустите звук вручную. Discord и игры используют отдельный маршрут.')
+    capture_note=label('Выберите устройство Windows для системного APO. Локальная проверка использует только наушники.')
     label('Буфер драйвера. Начните с «Авто», затем попробуйте 128 отсчётов.')
     block=select(['Авто • буфер драйвера','128 отсчётов','256 отсчётов','512 отсчётов'])
     stream=None;errors=0;settings=(True,3,-57,True,0,None)
@@ -296,13 +305,17 @@ if __name__=='__main__':
             for name,data in zip(['Original','Focus'],zip(*chunks)):
                 write(str(storage/(name+'-'+stamp+'.wav')),test_rate,(np.clip(np.concatenate(data),-1,1)*32767).astype('int16'))
         test.config(state='normal',text='Записать ещё • WAV в «Записи и метки»')
-    autoStart=check('Включать микрофон при открытии Focus • только VAC')
+    autoStart=tk.BooleanVar(value=False)
     badge=label('LocalVoice',accent)
     def toggle():
-        global stream,errors,test_rate,capture_state
+        global stream,errors,test_rate,capture_state,aec_runtime
         if stream is not None:
-            stream.close();stream=None;voice.stop();start.config(text='Включить звук');status.config(text='Остановлено');return
-        capture=capture_mode.current()>0
+            stream.close();stream=None
+            if aec_runtime is not None:aec_runtime.close();aec_runtime=None
+            voice.stop();start.config(text='Включить звук');status.config(text='Остановлено');return
+        if capture_mode.current()==0:
+            choose_apo();return
+        capture=True
         fast=capture_mode.current()==1
         output=capture_output if capture else dest
         pool=monitor_ids if capture else outs
@@ -339,7 +352,8 @@ if __name__=='__main__':
             except Exception as exc:
                 active_noise=None
                 status.config(text='Ошибка VST3 • '+str(exc));return
-        rates=([48000] if active_noise else [48000,44100] if local else dict.fromkeys([48000,44100,int(devices[i]['default_samplerate'])]))
+        use_aec=bool(enable_aec.get())
+        rates=([48000] if active_noise or use_aec else [48000,44100] if local else dict.fromkeys([48000,44100,int(devices[i]['default_samplerate'])]))
         for nc,physical,rate in ((a,b,r) for a in inputs for b in outputs for r in rates):
             no=min(physical,want_out)
             centered=source in ('Левый → оба','Правый → оба','Оба → центр','Моно') or not local
@@ -353,6 +367,7 @@ if __name__=='__main__':
                 if nc==1 or source in ('Моно','Левый → оба'):audio=data[:,:1]
                 elif source=='Правый → оба':audio=data[:,1:2]
                 elif source=='Оба → центр':audio=.5*(data[:,:1]+data[:,1:2])
+                if aec_runtime is not None:audio=aec_runtime.process(audio)
                 x=audio[:,0]
                 if active_noise:
                     try:x=active_noise.run(x)
@@ -380,11 +395,15 @@ if __name__=='__main__':
                 if capture:out*=monitor_gain
                 mixer.pending.append((float(np.max(np.abs(data))),float(np.max(np.abs(out))),dll.reduction(voice.engine.handle) if local else 0.))
             try:
+                if use_aec:
+                    from aec import MonitorAEC
+                    aec_runtime=MonitorAEC(engine_nc)
                 if local:
                     voice.engine=Engine(rate,engine_nc,voice.rn.get() and not fast)
                     voice.engine.capture_fast=fast
                     voice.apply_rn()
                 if local and not fast and voice.editor.on.get() and not voice.editor.attach(voice.engine):
+                    if aec_runtime is not None:aec_runtime.close();aec_runtime=None
                     voice.stop();select_stage(4)
                     from tkinter import messagebox
                     messagebox.showwarning('LoudMax','Проверьте LoudMax64.dll или отключите внешний лимитер.')
@@ -407,6 +426,7 @@ if __name__=='__main__':
                 start.config(text='Остановить звук');return
             except Exception as e:
                 if stream is not None:stream.close();stream=None
+                if aec_runtime is not None:aec_runtime.close();aec_runtime=None
                 voice.stop()
                 status.config(text=str(e))
                 if not isinstance(e,sd.PortAudioError):return
@@ -591,43 +611,26 @@ if __name__=='__main__':
     label('Выберите физический вход на вкладке «Микрофон» и укажите выход ниже.')
     sources=label('')
     button('LocalVoice   /   Настроить по голосу',lambda:(tabs.select(1),rack.select(0)))
-    label('Выход обработанного микрофона • Virtual Audio Cable / VB-CABLE',accent)
-    route=select(['Выберите выход']+names(outs))
+    label('Системная обработка микрофона • Focus APO',accent)
+    button('Выбор устройств Windows',choose_apo)
+    route=select(['Выберите выход']+names(outs));route.pack_forget()
     def sync_route(source,target):
         target.current(source.current())
     route.bind('<<ComboboxSelected>>',lambda e:sync_route(route,dest))
     dest.bind('<<ComboboxSelected>>',lambda e:sync_route(dest,route))
-    label('В обычном режиме OBS и Discord используют линию VAC. Focus Capture — локальное самопрослушивание, не виртуальный микрофон.')
+    label('В системном режиме Focus APO использует исходный микрофон после установки подписанного пакета. Локальные режимы — только проверка.')
     noise_error=''
-    def is_cable(name):return is_virtual_route(name)
-    def cable_for(i):
-        matches=[n for n,j in enumerate(outs,1) if devices[j]['hostapi']==devices[i]['hostapi'] and is_cable(devices[j]['name'])]
-        if dest.current()>0:
-            return dest.current() if dest.current() in matches else None
-        return matches[0] if len(matches)==1 else None
     def voice_only():
-        if stream is not None:
-            toggle();notice.config(text='Звук остановлен');return
-        if capture_mode.current()>0:
-            toggle()
-            notice.config(text='Focus Capture: мониторинг в наушниках' if stream is not None else status.cget('text'));return
-        if mic.current()<0 or is_cable(devices[ins[mic.current()]]['name']):
-            notice.config(text='Выберите физический микрофон.');return
-        n=cable_for(ins[mic.current()])
-        if not n:
-            notice.config(text='Выберите линию VAC или VB-CABLE с тем же интерфейсом, что у микрофона (например WASAPI). После установки кабеля перезапустите Focus.');return
-        dest.current(n);route.current(n)
+        if capture_mode.current()==0:
+            choose_apo();return
         toggle()
-        if stream is None:
-            notice.config(text=status.cget('text'));return
-        notice.config(text='Передача звука включена.')
     voice_button=button('Включить звук',voice_only)
     state_label=label('',accent)
     notice=label('')
     stored={}
     pref=storage/'workspace.json'
-    combos=dict(mic=mic,dest=dest,block=block,tone=tone,captureMode=capture_mode,captureOutput=capture_output)
-    controls=dict(autoStart=autoStart,fx=fx,gain=gain,gate=gate,comp=comp,eqon=eqon,monitorVolume=monitor_volume)
+    combos=dict(mic=mic,block=block,tone=tone,captureMode=capture_mode,captureOutput=capture_output)
+    controls=dict(autoStart=autoStart,enableAEC=enable_aec,fx=fx,gain=gain,gate=gate,comp=comp,eqon=eqon,monitorVolume=monitor_volume)
     controls.update({'band'+str(i):w for i,w in enumerate(sliders)})
     try:
         stored=json.loads(pref.read_text('utf8'))
@@ -643,18 +646,11 @@ if __name__=='__main__':
     except (ValueError,OSError,AttributeError,tk.TclError):pass
     initial_pair=(mic.get(),dest.get())
     def start_saved():
-        if capture_mode.current()>0:
-            status.config(text='Focus Capture: самопрослушивание запускается только вручную.');return
-        if not autoStart.get() or stream is not None or not stored:return
-        if (mic.current()>=0 and dest.current()>0 and mic.get()==stored.get('mic') and dest.get()==stored.get('dest')
-            and names(ins).count(mic.get())==names(outs).count(dest.get())==1
-            and not is_cable(devices[ins[mic.current()]]['name']) and is_cable(devices[outs[dest.current()-1]]['name'])):
-            toggle()
-        else:status.config(text='Автостарт пропущен. Проверьте сохранённый микрофон и выход VAC.')
+        status.config(text='Автозапуск микрофона отключён. Выбери устройство Windows или локальную проверку.')
     def save_workspace():
         data={k:w.get() for k,w in {**combos,**controls}.items()}
         if stream is None and (mic.get(),dest.get())==initial_pair:
-            for k in ('mic','dest'):
+            for k in ('mic',):
                 if stored.get(k) and stored[k] not in combos[k]['values']:data[k]=stored[k]
         data.update(vst=vst_path,useVst=noise.get())
         try:
@@ -691,7 +687,7 @@ if __name__=='__main__':
                 voice.info.config(text='Focus Capture • RNNoise и VAD обходятся, настройки сохранены.')
                 voice.detail.config(text='Быстрый режим • фильтр щелчков, жёсткий лимитер и LoudMax обходятся.')
             capture_note.config(text='Быстрый режим: RNNoise, VAD, фильтр щелчков, жёсткий лимитер и LoudMax обходятся; профиль сохраняется.' if selected==1 else 'Полная цепочка LocalVoice • задержка зависит от выбранных эффектов. Выход — наушники.')
-        else:capture_note.config(text='Для самопрослушивания без VAC выберите Focus Capture и физический выход.')
+        else:capture_note.config(text='Системный APO: выбери физический микрофон в списке устройств Windows. Для подключения требуется подписанный пакет.')
         settings=(fx.get(),gain.get(),gate.get(),comp.get(),tone.current(),tuple(eq_values()) if eqon.get() else None)
         if stream is None:
             output=capture_output if selected else dest
@@ -699,9 +695,13 @@ if __name__=='__main__':
             hint_channels=route_channels(ins[mic.current()],pool[output.current()-1])[2] if mic.current()>=0 and 0<output.current()<=len(pool) else 'Выберите вход и выход'
             if voice.routeText.get()!=hint_channels:voice.routeText.set(hint_channels)
         running=stream is not None and stream.active
-        mixer.draw(running,muted,test_rate if running else 0,mic.get(),dest.get())
+        mixer.draw(running,muted,test_rate if running else 0,mic.get(),capture_output.get() if selected else 'Focus APO')
         signal.config(text='Голос заглушён' if muted else ('Мониторинг' if running else 'Микрофон выключен'))
-        voice_button.config(text=start.cget("text"))
+        voice_button.config(text='Выбор устройств Windows' if selected==0 else start.cget("text"))
+        if selected==0:
+            signal.config(text='Системный APO • статус в списке устройств')
+            start.config(text='Выбор устройств Windows')
+        elif stream is None:start.config(text='Включить локальную проверку')
         route.config(state='disabled' if stream is not None or selected else 'readonly')
         dest.config(state='disabled' if stream is not None or selected else 'readonly')
         capture_mode.config(state='disabled' if stream is not None else 'readonly')
@@ -710,12 +710,16 @@ if __name__=='__main__':
         transport.config(text=start.cget('text'))
         if epoch is not None:clock.config(text=stamp())
         if stream is not None:status.config(text=noise_error or ((MODES[selected]+' • ') if selected else ('VST3 включён • ' if active_noise else ''))+f'Драйвер {sum(stream.latency)*1000:.1f} мс • События буфера {errors}')
+        if aec_runtime is not None and stream is not None:
+            aec_text=('AEC: референс обрабатывается' if aec_runtime.processed else 'AEC: ожидание референса') if aec_runtime.status>=0 else 'AEC: референс Windows недоступен'
+            status.config(text=status.cget('text')+' • '+aec_text)
         sources.config(text=mic.get())
         audio_text=('Заглушён' if muted else devices[stream.device[1]]['name']) if running else 'Выключен'
         state_label.config(text=noise_error or 'Звук • '+audio_text)
         root.focus_timer=root.after(100,update)
     def finish():
         root.after_cancel(root.focus_timer)
+        if stream is not None:toggle()
         voice.editor.close()
         save_workspace()
         voice.update()
