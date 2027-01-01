@@ -6,6 +6,29 @@ from tkinter import ttk
 import numpy as np
 
 home=Path(__file__).resolve().parent
+def data_folder(app):
+    """Portable copies retain their original file layout."""
+    if not (app/'machine-install.txt').is_file():return app
+    import os
+    base=Path(os.environ['LOCALAPPDATA'])
+    folder=base/'Focus Studio'
+    folder.mkdir(exist_ok=True,parents=True)
+    old=base/'Programs'/'Focus Studio'
+    marker=folder/'imported-013.flag'
+    if old.is_dir() and not marker.exists() and old!=app:
+        files=['workspace.json','localvoice.json','profiles.json','studio_profiles.json','studio_fx.json','loudmax.json']
+        for name in files:
+            src=old/name
+            dest=folder/name
+            if dest.exists() or not src.is_file():continue
+            try:
+                content=src.read_bytes()
+                with dest.open('xb') as f:f.write(content)
+            except FileExistsError:continue
+            except OSError:break
+        else:marker.touch()
+    return folder
+
 dll=C.CDLL(str(home/'FocusVoiceFX.dll'))
 ptr=C.c_void_p
 for name,res,args in [

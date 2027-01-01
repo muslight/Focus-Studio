@@ -68,6 +68,7 @@ def ui():
     def check(root):
         root.withdraw()
         v=ns['voice']
+        assert not any('камер' in ns['tabs'].tab(t,'text').lower() for t in ns['tabs'].tabs())
         assert v.model.current()==1
         v.inputMode.set('Моно');ns['voice_only']()
         s=ns['stream']
@@ -96,7 +97,7 @@ def ui():
         v.show_vad();v.vad_preset(True);assert v.vad_values()==(1,50,20,0)
         v.grace.set(12);v.retro.set(4);v.threshold.set(41)
         v.set_rn(73,51);v.rn.set(True);v.inputMode.set('Стерео');v.outputMode.set('Стерео')
-        ns['gain'].set(7);ns['offset'].set(-13);ns['block'].current(2)
+        ns['gain'].set(7);ns['block'].current(2)
         ns['sliders'][3].set(-5)
         for i in range(6):
             v.choose(i)
@@ -115,7 +116,7 @@ def ui():
         assert (v.rn_mix.get(),v.rn_speech.get())==(73,51)
         assert v.index==2 and v.rn.get() and v.inputMode.get()=='Стерео' and v.outputMode.get()=='Стерео' and not v.v[2].get()
         assert v.profile and v.model.current()==1
-        assert ns['stream'] is None and ns['gain'].get()==7 and ns['offset'].get()==-13
+        assert ns['stream'] is None and ns['gain'].get()==7
         assert ns['block'].current()==2 and ns['dest'].current()==ns['route'].current()==1
         assert ns['sliders'][3].get()==-5
         for i in reversed(range(6)):
@@ -140,7 +141,7 @@ def ui():
             assert np.isfinite(out).all()
         ns['toggle']()
         ns['finish']()
-        print('Restart, six independent preset banks, EQ, compressor, limiter, calibration, route, buffer, camera, built-in stereo RNNoise OK')
+        print('Restart, six independent preset banks, EQ, compressor, limiter, calibration, route, buffer, built-in stereo RNNoise OK')
     tk.Tk.mainloop=check
     with tempfile.TemporaryDirectory() as tmp:
         VoicePanel.__init__.__defaults__=(Path(tmp)/'p.json',)

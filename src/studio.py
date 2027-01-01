@@ -35,14 +35,11 @@ def save_db(db,d):
     tmp=db.with_suffix('.tmp')
     tmp.write_text(json.dumps(d,ensure_ascii=False,indent=2),encoding='utf8')
     tmp.replace(db)
-import tkinter as tk, threading, queue, time
+import tkinter as tk, queue, time
 from tkinter import ttk
 import numpy as np
 import sounddevice as sd
 from scipy.signal import butter,sosfilt
-
-def combine(person,green,chair):
-    return np.maximum(np.maximum(person,1-green.astype('float32')/255),chair.astype('float32')/255)
 
 class Noise:
     def __init__(self,plugin):
@@ -100,44 +97,6 @@ def process(x,state,settings):
     state[2]=last+(.65 if target>last or level>.15 else .12)*(target-last)
     return np.tanh(y*np.linspace(last,state[2],len(x)))
 
-def capture_loop(cap,queue_out,halt,clock=time.perf_counter):
-    start=clock();num=0;rate=0.
-    while not halt.is_set():
-        try:ok,image=cap.read()
-        except Exception:ok=False;image=None
-        now=clock();num+=1
-        if now-start>=1:
-            rate=num/(now-start);num=0;start=now
-        if queue_out.full():
-            try:queue_out.get_nowait()
-            except queue.Empty:pass
-        queue_out.put_nowait((image if ok else None,rate))
-        if not ok:return
-
-def negotiate(cv,cap,h,target,auto):
-    choices=[(int(h*16/9),h,target)]
-    if auto:
-        if target>30:choices.append((1280,720,30))
-        choices.append((640,480,30))
-    best=0;winner=None
-    def configure(mode):
-        w,hz,f=mode
-        cap.set(6,cv.VideoWriter_fourcc(*'MJPG'))
-        cap.set(3,w);cap.set(4,hz);cap.set(5,f)
-    for mode in choices:
-        configure(mode)
-        if not auto:return
-        cap.read()
-        t=time.perf_counter();count=0
-        while time.perf_counter()-t<.8:
-            ok,_=cap.read()
-            if not ok:break
-            count+=1
-        hz=count/max(.001,time.perf_counter()-t)
-        if hz>best:best=hz;winner=mode
-        if hz>=min(target*.85,25):break
-    if winner and winner!=mode:configure(winner)
-
 if __name__=='__main__':
     import ctypes,sys,atexit
     from pathlib import Path
@@ -151,7 +110,7 @@ if __name__=='__main__':
         probe.update()
         probe.destroy()
         import localvoice, studio_fx, mixer, loud_editor
-        import cv2, mediapipe, pyvirtualcam, pedalboard
+        import pedalboard
         tr=ctypes.WinDLL(str(Path(__file__).with_name('FocusTray.dll').resolve()))
         tr.trayOpen.argtypes=[ctypes.c_int,ctypes.c_int]
         tr.trayOpen.restype=ctypes.c_int
@@ -199,6 +158,8 @@ if __name__=='__main__':
             atexit.register(tray.trayClose)
         except OSError:
             tray=None
+    from localvoice import data_folder
+    storage=data_folder(Path(__file__).resolve().parent)
     root=tk.Tk()
     if hidden_start and tray_ok:root.withdraw()
     try:root.iconbitmap("Focus.ico")
@@ -222,9 +183,6 @@ if __name__=='__main__':
     signal=tag('Микрофон выключен')
     transport=action('Запустить звук',lambda:toggle(),'#16639f')
     mute=action('Заглушить голос    F8',silence)
-    tag('КАМЕРА',9,'#a9b0ba')
-    stats=tag('Нет видеопотока')
-    livecam=action('Запустить камеру',lambda:camera())
     tag('ТАЙМЕР ЗАПИСИ',9,'#a9b0ba')
     clock=tag('00:00:00',17)
     def stamp():
@@ -234,7 +192,7 @@ if __name__=='__main__':
         global epoch,count,marks
         if epoch is None:
             epoch=time.monotonic();count=0
-            marks=Path('markers-'+time.strftime('%Y%m%d-%H%M%S')+'.txt')
+            marks=storage/Path('markers-'+time.strftime('%Y%m%d-%H%M%S')+'.txt')
             timerbtn.config(text='Остановить таймер');markinfo.config(text='Метки • 0')
         else:epoch=None;timerbtn.config(text='Новый таймер')
     def marker():
@@ -246,7 +204,7 @@ if __name__=='__main__':
     action('Отметить момент    F9',marker)
     markinfo=tag('F8 и F9 • в окне Focus',9,accent)
     import os
-    action('Записи и метки',lambda:os.startfile(str(Path(__file__).parent)))
+    action('Записи и метки',lambda:os.startfile(str(storage)))
     root.bind('<F8>',lambda e:silence());root.bind('<F9>',lambda e:marker())
     area=tk.Canvas(root,bg=bg,highlightthickness=0,width=650,height=min(710,root.winfo_screenheight()-110))
     scroll=ttk.Scrollbar(root,command=area.yview)
@@ -313,8 +271,8 @@ if __name__=='__main__':
             import datetime
             stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
             for name,data in zip(['Original','Focus'],zip(*chunks)):
-                write(name+'-'+stamp+'.wav',test_rate,(np.clip(np.concatenate(data),-1,1)*32767).astype('int16'))
-        test.config(state='normal',text='Записать ещё • WAV рядом с программой')
+                write(str(storage/(name+'-'+stamp+'.wav')),test_rate,(np.clip(np.concatenate(data),-1,1)*32767).astype('int16'))
+        test.config(state='normal',text='Записать ещё • WAV в «Записи и метки»')
     autoStart=check('Включать микрофон при открытии Focus • только VAC')
     badge=label('LocalVoice',accent)
     def toggle():
@@ -424,7 +382,7 @@ if __name__=='__main__':
     tabs.add(panel,text=' Эффекты ')
     rack=ttk.Notebook(panel)
     from localvoice import VoicePanel,Engine
-    voice=VoicePanel(rack,mic,bg,fg,accent,card)
+    voice=VoicePanel(rack,mic,bg,fg,accent,card,path=storage/'localvoice.json') if (Path(__file__).parent/'machine-install.txt').is_file() else VoicePanel(rack,mic,bg,fg,accent,card)
     voice.channels(tabs.nametowidget(tabs.tabs()[0]))
     def route_channels(i,j):
         im,om=voice.inputMode.get(),voice.outputMode.get()
@@ -515,7 +473,7 @@ if __name__=='__main__':
     modelbox.configure(state='normal')
     from pathlib import Path
     import json
-    db=Path(__file__).with_name('profiles.json')
+    db=storage/'profiles.json'
     profiles={}
     label('Эти пресеты работают при отключённом LocalVoice.',accent)
     model_notice=label('Стартовые настройки ориентировочные. Выбор профиля не переключает устройство.')
@@ -592,177 +550,10 @@ if __name__=='__main__':
     button('Очистить поиск и показать все марки',show_all)
     label('Сохраняются усиление, порог, тембр, эквалайзер, компрессия и включение обработки. Изменения слышны сразу после применения.')
     panel=tk.Frame(tabs,bg=bg)
-    tabs.add(panel,text='Камера')
-    label('02    КАМЕРА    /    Предпросмотр в отдельном окне',accent)
-    cam=select(['Камера '+str(i) for i in range(10)])
-    mode=select(['Авто • 720p → 360p при перегрузке','Экономичный • 360p','Сбалансированный • 540p','Студийный • до 1080p'])
-    key=select(['Без замены фона','Зелёный фон','ИИ • отделение человека','Человек и кресло • кисть + ИИ','ИИ • размытие фона'])
-    key.current(0)
-    speed=slider('Цель FPS • перезапустите камеру после изменения',30,120,30)
-    mirror=check('Зеркальное отражение',False)
-    panelcam=panel
-    panel=tk.Frame(tabs,bg=bg)
-    tabs.add(panel,text=' Цвет ')
-    label('КОРРЕКЦИЯ КАМЕРЫ',accent)
-    offset=slider('Яркость',-60,60,0)
-    contrast=slider('Контраст, %',60,140,100)
-    saturation=slider('Насыщенность, %',0,160,100)
-    warmth=slider('Баланс • холоднее / теплее',-30,30,0)
-    button('Сбросить цвет',lambda:[w.set(v) for w,v in zip((offset,contrast,saturation,warmth),(0,100,100,0))])
-    panel=panelcam
-    sharp=check('Лёгкая резкость',False)
-    smooth=check('Смягчить цифровой шум',False)
-    telemetry='Нет видеопотока'
-    radius=slider('Радиус кисти для кресла',2,45,12)
-    track=check('Следить за смещением кресла • эксперимент',False)
-    label('Слева закрасьте кресло левой кнопкой. Правая стирает. В окне видео S — запомнить, L — загрузить, C — очистить. Английская раскладка.')
-    light=check('Осветлять тёмные кадры')
-    virtual=check('Вывод в OBS Virtual Camera',False)
-    stop=threading.Event();messages=queue.Queue();worker=None
-    def video(index,quality,send,target):
-        global telemetry
-        cap=vc=model=reader=None
-        halt=threading.Event()
-        frames_in=queue.Queue(1)
-        telemetry='Проверка камеры…' 
-        try:
-            import cv2 as cv
-            cv.setNumThreads(1)
-            cap=cv.VideoCapture(index,cv.CAP_DSHOW)
-            if not cap.isOpened():cap.release();cap=cv.VideoCapture(index)
-            if not cap.isOpened():raise RuntimeError('Камера недоступна')
-            h=[720,360,540,1080][quality]
-            negotiate(cv,cap,h,target,quality==0)
-            reported=cap.get(cv.CAP_PROP_FPS)
-            output_rate=min(target,reported) if 1<=reported<=240 else target
-            tick=time.perf_counter();frames=0;lastpreview=0;avg=0;cached=None;step=2;exposure=1.
-            slow=0
-            name='Before | After   -   Esc'
-            cv.namedWindow(name)
-            import os
-            path='chair-'+str(index)+'.png'
-            chair=None
-            previous=None
-            last=None
-            def paint(event,x,y,flags,param):
-                nonlocal last
-                if chair is None or options[0]!=3:return
-                if not 0<=x<500 or not flags&3:
-                    last=None
-                    return
-                point=(x,y)
-                cv.line(chair,last or point,point,255 if flags&1 else 0,2*options[2])
-                last=point
-            cv.setMouseCallback(name,paint)
-            reader=threading.Thread(target=capture_loop,args=(cap,frames_in,halt),daemon=True)
-            reader.start()
-            deadline=0
-            while not stop.is_set():
-                try:raw,input_fps=frames_in.get(timeout=3)
-                except queue.Empty:raise RuntimeError('Камера не отвечает')
-                if raw is None:raise RuntimeError('Нет кадра')
-                begin=time.perf_counter()
-                if begin<deadline-.001:continue
-                deadline=max(begin,deadline)+1/target
-                height=min(h,raw.shape[0]);w=2*round(height*raw.shape[1]/raw.shape[0]/2)
-                src=raw if raw.shape[:2]==(height,w) else cv.resize(raw,(w,height));img=src
-                k,bright,brush,follow,detail,denoise,flip,lightness,c,sat,temp=options
-                if flip:src=img=cv.flip(src,1)
-                small=cv.resize(src,(500,int(500*height/w)))
-                if chair is None or chair.shape!=small.shape[:2]:
-                    chair=np.zeros(small.shape[:2],np.uint8)
-                    previous=None
-                gray=cv.cvtColor(small,cv.COLOR_BGR2GRAY)
-                if k==3 and follow and previous is not None and last is None:
-                    points=cv.goodFeaturesToTrack(previous,80,.01,6,mask=chair)
-                    if points is not None and len(points)>=5:
-                        nxt,ok,err=cv.calcOpticalFlowPyrLK(previous,gray,points,None)
-                        shift=(nxt-points).reshape(-1,2)[(ok.ravel()==1)&(err.ravel()<20)]
-                        if len(shift)>=5:
-                            dx,dy=np.median(shift,axis=0)
-                            if abs(dx)+abs(dy)<40:
-                                chair=cv.warpAffine(chair,np.float32([[1,0,round(float(dx))],[0,1,round(float(dy))]]),(500,len(gray)),flags=cv.INTER_NEAREST)
-                previous=gray
-                if bright:
-                    mean=cv.mean(gray)[0]
-                    exposure=.92*exposure+.08*min(1.8,max(1,105/max(mean,1)))
-                    img=cv.convertScaleAbs(img,alpha=exposure)
-                if (lightness,c,temp)!=(0,100,0):
-                    lut=(np.arange(256,dtype=np.float32)-128)*(c/100)+128+lightness
-                    img=cv.LUT(img,np.clip(lut[:,None]+np.array([-temp,0,temp]),0,255).astype('uint8').reshape(256,1,3))
-                if sat!=100:
-                    mono=cv.cvtColor(cv.cvtColor(img,cv.COLOR_BGR2GRAY),cv.COLOR_GRAY2BGR)
-                    img=cv.addWeighted(img,sat/100,mono,1-sat/100,0)
-                if denoise:img=cv.GaussianBlur(img,(3,3),.65)
-                if detail:img=cv.addWeighted(img,1.32,cv.GaussianBlur(img,(3,3),1),-.32,0)
-                if k:
-                    if k==1:
-                        mask=1-cv.inRange(cv.cvtColor(img,cv.COLOR_BGR2HSV),(35,50,25),(90,255,255)).astype('float32')/255
-                    else:
-                        if model is None:
-                            import mediapipe as mp
-                            model=mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=1)
-                        if cached is None or frames%step==0:
-                            cached=model.process(cv.cvtColor(small,cv.COLOR_BGR2RGB)).segmentation_mask.copy()
-                        mask=cv.resize(cached,(w,height))
-                    if k==3:
-                        green=cv.inRange(cv.cvtColor(img,cv.COLOR_BGR2HSV),(35,50,25),(90,255,255))
-                        protected=cv.resize(chair,(w,height))
-                        mask=combine(mask,green,protected)
-                    a=cv.GaussianBlur(mask,(5,5),0)
-                    back=cv.resize(cv.GaussianBlur(cv.resize(img,(96,54)),(11,11),3),(w,height)) if k==4 else np.full_like(img,(49,32,25))
-                    img=cv.blendLinear(img,back,a,1-a)
-                if send:
-                    import pyvirtualcam as pv
-                    if vc is None:vc=pv.Camera(width=w,height=height,fps=output_rate,fmt=pv.PixelFormat.BGR,backend='obs')
-                    vc.send(img if (vc.width,vc.height)==(w,height) else cv.resize(img,(vc.width,vc.height)))
-                    sending.set()
-                if k==3:
-                    pixels=chair>0
-                    small[pixels]=small[pixels]*.5+np.array([120,50,110])
-                if begin-lastpreview>=1/25:
-                    lastpreview=begin
-                    cv.imshow(name,np.hstack((small,cv.resize(img,(500,len(small))))))
-                action=cv.waitKey(1)&255
-                if action==27 or cv.getWindowProperty(name,cv.WND_PROP_VISIBLE)<1:break
-                if k==3:
-                    if action==99:chair.fill(0)
-                    if action==115:messages.put('Маска сохранена' if cv.imwrite(path,chair) else 'Ошибка записи')
-                    if action==108:
-                        saved=cv.imread(path,0) if os.path.exists(path) else None
-                        if saved is not None:chair=cv.resize(saved,(500,len(small)))
-                        else:messages.put('Нет маски для этой камеры')
-                now=time.perf_counter();frames+=1
-                avg=.93*avg+.07*(now-begin)
-                if now-tick>=1:
-                    telemetry=f'Вход {input_fps:.1f} FPS\nОбработка {frames/(now-tick):.1f} FPS\n{w} × {height}'
-                    if quality==0 and avg>.82/target:
-                        if k>=2 and step<4:step+=1
-                        elif h>360:h=540 if h>540 else 360
-                    tick=now;frames=0
-
-            messages.put('Камера выключена')
-        except Exception as e:messages.put(str(e))
-        finally:
-            sending.clear()
-            halt.set()
-            if reader is not None:reader.join(timeout=1)
-            if cap is not None and (reader is None or not reader.is_alive()):cap.release()
-            if vc:vc.close()
-            if model:model.close()
-            if cap is not None:cv.destroyAllWindows()
-    def camera():
-        global worker
-        if worker and worker.is_alive():stop.set();return
-        stop.clear();worker=threading.Thread(target=video,args=(cam.current(),mode.current(),virtual.get(),speed.get()),daemon=True);worker.start()
-        info.config(text='Для остановки нажмите Esc в окне видео.')
-    button('Включить / остановить камеру',camera)
-    info=label('Слева оригинал, справа результат.')
-    panel=tk.Frame(tabs,bg=bg)
     tabs.add(panel,text=' Эфир ')
     tabs.select(1)
     label('FOCUS    /    OBS + Discord',accent)
-    label('Выберите физический микрофон и камеру на их вкладках. Перед запуском выключите отдельные потоки.')
+    label('Выберите физический вход на вкладке «Микрофон» и укажите выход ниже.')
     sources=label('')
     button('LocalVoice   /   Настроить по голосу',lambda:(tabs.select(1),rack.select(0)))
     label('Выход обработанного микрофона • Virtual Audio Cable / VB-CABLE',accent)
@@ -771,9 +562,8 @@ if __name__=='__main__':
         target.current(source.current())
     route.bind('<<ComboboxSelected>>',lambda e:sync_route(route,dest))
     dest.bind('<<ComboboxSelected>>',lambda e:sync_route(dest,route))
-    label('В OBS и Discord выберите ту же линию VAC (например Line 1). Для CABLE Input выберите CABLE Output. Камера — OBS Virtual Camera.')
+    label('В OBS и Discord выберите ту же линию VAC (например Line 1). Для CABLE Input выберите CABLE Output.')
     noise_error=''
-    sending=threading.Event()
     def is_cable(name):
         s=name.casefold()
         return 'virtual audio cable' in s or 'virtual audio cab' in s or ('cable' in s and ('input' in s or 'vb-audio' in s))
@@ -785,10 +575,6 @@ if __name__=='__main__':
     def voice_only():
         if stream is not None:
             toggle();notice.config(text='Звук остановлен');return
-        broadcast(False)
-    def broadcast(with_video=True):
-        if stream is not None or (with_video and worker and worker.is_alive()):
-            notice.config(text='Сначала остановите активные потоки.');return
         if mic.current()<0 or is_cable(devices[ins[mic.current()]]['name']):
             notice.config(text='Выберите физический микрофон.');return
         n=cable_for(ins[mic.current()])
@@ -798,27 +584,14 @@ if __name__=='__main__':
         toggle()
         if stream is None:
             notice.config(text=status.cget('text'));return
-        if not with_video:
-            notice.config(text='Передача звука включена.');return
-        virtual.set(True)
-        notice.config(text='Если видео не запустилось, звук продолжает передаваться. Для остановки обоих потоков нажмите «Остановить всё».')
-        camera()
-    def end_all():
-        stop.set()
-        if stream is not None:toggle()
-        notice.config(text='Остановка потоков…')
+        notice.config(text='Передача звука включена.')
     voice_button=button('Включить звук',voice_only)
-    button('Запустить звук и видео',broadcast)
-    button('Остановить всё',end_all)
     state_label=label('',accent)
     notice=label('')
-    video_note=label('')
     stored={}
-    pref=Path(__file__).with_name('workspace.json')
-    combos=dict(mic=mic,dest=dest,block=block,tone=tone,cam=cam,mode=mode,key=key)
-    controls=dict(autoStart=autoStart,fx=fx,gain=gain,gate=gate,comp=comp,eqon=eqon,speed=speed,mirror=mirror,
-        offset=offset,contrast=contrast,saturation=saturation,warmth=warmth,sharp=sharp,
-        smooth=smooth,radius=radius,track=track,light=light,virtual=virtual)
+    pref=storage/'workspace.json'
+    combos=dict(mic=mic,dest=dest,block=block,tone=tone)
+    controls=dict(autoStart=autoStart,fx=fx,gain=gain,gate=gate,comp=comp,eqon=eqon)
     controls.update({'band'+str(i):w for i,w in enumerate(sliders)})
     try:
         stored=json.loads(pref.read_text('utf8'))
@@ -861,7 +634,7 @@ if __name__=='__main__':
         if event.widget==root and root.state()=='iconic' and tray_ok:root.withdraw()
     if tray_ok:root.bind('<Unmap>',hide_minimized,add='+')
     def update():
-        global settings,options,peak
+        global settings,peak
         if tray:
             cmd=tray.trayPoll(0 if stream is None or not stream.active else 2 if muted else 1)
             if cmd==1:restore_window()
@@ -872,7 +645,7 @@ if __name__=='__main__':
 
         voice.update()
         badge.config(text=('Эффекты → LocalVoice   •   '+('До' if voice.v[2].get() else 'После')+'   /   '+voice.info.cget('text') if voice.enabled.get() else 'Обычные эффекты Focus'))
-        settings=(fx.get(),gain.get(),gate.get(),comp.get(),tone.current(),tuple(eq_values()) if eqon.get() else None);options=(key.current(),light.get(),radius.get(),track.get(),sharp.get(),smooth.get(),mirror.get(),offset.get(),contrast.get(),saturation.get(),warmth.get())
+        settings=(fx.get(),gain.get(),gate.get(),comp.get(),tone.current(),tuple(eq_values()) if eqon.get() else None)
         if stream is None:
             hint_channels=route_channels(ins[mic.current()],outs[dest.current()-1])[2] if mic.current()>=0 and dest.current()>0 else 'Выберите вход и выход'
             if voice.routeText.get()!=hint_channels:voice.routeText.set(hint_channels)
@@ -883,16 +656,11 @@ if __name__=='__main__':
         route.config(state="disabled" if stream is not None else "readonly")
         dest.config(state="disabled" if stream is not None else "readonly")
         transport.config(text=start.cget('text'))
-        moving=worker and worker.is_alive()
-        stats.config(text=telemetry if moving else 'Нет видеопотока')
-        livecam.config(text='Остановить камеру' if moving else 'Запустить камеру')
         if epoch is not None:clock.config(text=stamp())
         if stream is not None:status.config(text=noise_error or ('VST3 включён • ' if active_noise else '')+f'Драйвер {sum(stream.latency)*1000:.1f} мс • События буфера {errors}')
-        while not messages.empty():info.config(text=messages.get())
-        sources.config(text=mic.get()+'  /  '+cam.get())
+        sources.config(text=mic.get())
         audio_text=('Заглушён' if muted else devices[stream.device[1]]['name']) if running else 'Выключен'
-        state_label.config(text='Звук • '+audio_text+'\nВидео • '+('OBS Virtual Camera' if sending.is_set() else 'Нет виртуального потока'))
-        video_note.config(text=noise_error or info.cget('text'))
+        state_label.config(text=noise_error or 'Звук • '+audio_text)
         root.focus_timer=root.after(100,update)
     def finish():
         root.after_cancel(root.focus_timer)
@@ -910,7 +678,7 @@ if __name__=='__main__':
     if '--effects' in sys.argv:root.after(300,lambda:(select_stage(0),voice.fx.open(0)))
     if '--no-audio' not in sys.argv and stored:root.after_idle(start_saved)
     if hidden_start and tray_ok:root.withdraw()
-    update();root.mainloop();stop.set()
+    update();root.mainloop()
     if stream is not None:stream.close()
 
     if voice.engine:voice.engine.close()

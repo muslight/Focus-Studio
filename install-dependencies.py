@@ -34,7 +34,7 @@ try:
              "--index-url", "https://pypi.org/simple", "--target", target,
              "-r", root / "requirements.txt"], log)
         run([python, "-B", "-c",
-             "import tkinter,numpy,scipy,sounddevice,cv2,mediapipe,pyvirtualcam,pedalboard; print('Runtime imports OK')"], log)
+             "import tkinter,numpy,scipy,sounddevice,pedalboard; print('Runtime imports OK')"], log)
         run([root / "FocusStudio.exe", "--self-test"], log)
 except (OSError, RuntimeError) as exc:
     print(f"Focus Studio: {exc}", file=sys.stderr)

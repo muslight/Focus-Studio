@@ -1,4 +1,4 @@
-param([string]$PythonExe="", [string]$Runtime=(Join-Path $PSScriptRoot "runtime"))
+﻿param([string]$PythonExe="", [string]$Runtime=(Join-Path $PSScriptRoot "runtime"))
 $ErrorActionPreference='Stop'
 if(!$PythonExe){
  $PythonExe=(& py -3.11 -c "import sys;print(sys.executable)").Trim()
@@ -20,6 +20,6 @@ Get-ChildItem -LiteralPath (Join-Path $base 'Lib') -Force | Where-Object Name -n
 @('..','DLLs','Lib','Lib\site-packages','import site') | Set-Content -LiteralPath (Join-Path $Runtime 'python311._pth') -Encoding ascii
 & $PythonExe -m pip install --target (Join-Path $Runtime 'Lib\site-packages') -r (Join-Path $PSScriptRoot 'src\requirements.txt')
 if($LASTEXITCODE -ne 0){throw 'Dependency installation failed'}
-& (Join-Path $Runtime 'python.exe') -c "import tkinter,numpy,scipy,sounddevice,cv2,mediapipe,pyvirtualcam,pedalboard; print('Runtime imports OK')"
+& (Join-Path $Runtime 'python.exe') -c "import tkinter,numpy,scipy,sounddevice,pedalboard; print('Runtime imports OK')"
 if($LASTEXITCODE -ne 0){throw 'Runtime validation failed'}
 Write-Output "Runtime ready: $Runtime"
