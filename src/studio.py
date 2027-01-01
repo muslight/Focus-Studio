@@ -173,7 +173,7 @@ if __name__=='__main__':
             tr.trayClose()
         engine=localvoice.Engine(48000,1,True)
         try:
-            expected=1 if (Path(__file__).parent/"private"/"rnnoise_mono.dll").is_file() else -2
+            expected=1
             assert localvoice.dll.rnState(engine.handle)==expected
             signal=np.zeros((4800,1),dtype=np.float32)
             sample=engine.run(signal,localvoice.params(localvoice.defaults))

@@ -1,4 +1,4 @@
-# Focus Studio · 0.13
+# Focus Studio
 
 **Focus Studio** — приложение для обработки голоса и стримов под Windows x64. Работает в отдельном процессе `FocusStudio.exe` со встроенным Python.
 
@@ -12,7 +12,11 @@
 
 ## Установка для Windows x64
 
-В разделе Releases доступен публичный онлайн-установщик Focus-Studio-0.13-Setup-x64-Online.exe. При установке необходим интернет: пакеты загружаются напрямую с PyPI в локальную папку приложения. Личные DLL не входят. При ошибке загрузки запустите Install-Dependencies.cmd в папке программы.
+[Скачать Focus Studio для Windows x64](https://github.com/muslight/Focus-Studio/releases/latest/download/Focus-Studio.exe) · [Обновить установленную версию 0.13](https://github.com/muslight/Focus-Studio/releases/latest/download/Focus-Studio-Update.exe)
+
+Встроенный RNNoise работает без отдельного плагина. Остановите звук, откройте «Эффекты → LocalVoice → Шум и щелчки», включите RNNoise и снова запустите звук. Для обновления установленной версии полностью закройте Focus через трей.
+
+Установщики без цифровой подписи. При установке необходим интернет: пакеты загружаются напрямую с PyPI в локальную папку приложения. Личные DLL не входят. При ошибке загрузки запустите Install-Dependencies.cmd в папке программы.
 
 ## Сборка
 
@@ -29,7 +33,7 @@ powershell -NoProfile -File ./build.ps1 -Runtime ./runtime -OutputDir ./Rebuilt
 
 ### Важно
 
-Репозиторий содержит исходный код и инструменты сборки; публичный онлайн-установщик не включает личные сторонние DLL или комплект сторонних Python-пакетов. RNNoise VST2 и LoudMax по умолчанию отсутствуют; при отсутствии RNNoise используется обход. Остальные эффекты Focus работают независимо от личных DLL. VAC и внешние плагины устанавливаются пользователем отдельно. Adobe Audition не нужен; пресеты — адаптированные или собственные настройки, не оригинальные алгоритмы Adobe.
+Встроенный Xiph RNNoise v0.1.1 использует исходники src/rnnoise. Условия распространения в licenses/RNNoise.txt. LoudMax устанавливается отдельно.
 
 Сборка не меняет системные настройки и не запускает микрофон. Тестируется нативный процесс, имитация трея и обработка синтетического сигнала.
 
@@ -51,3 +55,6 @@ powershell -NoProfile -File ./build.ps1 -Runtime ./runtime -OutputDir ./Rebuilt
     powershell -NoProfile -File ./build-online.ps1 -Stage ./stage-ВАШ-ПУТЬ -OutputDir ./Rebuilt
 
 Он включает базовый CPython 3.11 со стандартными лицензиями, приложение и скрипт установки. Пакеты из requirements.txt пользователь получает непосредственно с PyPI. Лицензионные сведения о CPython и Tcl/Tk находятся в runtime/LICENSE.txt и runtime/tcl. DLL Visual C++ используются из перечня распространяемых компонентов VC143 CRT. Сценарий установщика — OnlineSetup.iss.
+## RNNoise
+Использован официальный https://github.com/xiph/rnnoise/tree/v0.1.1 с заменой пяти массивов переменного размера на _alloca в pitch.c и celt_lpc.c для MSVC. Движок и модель встраиваются в FocusVoiceFX.dll. Для проверки запустите test.py и test_builtin.py из src посредством runtime/python.exe -B после сборки. Тесты не включают микрофон. В Update.iss передайте те же StageDir и OutputDir, что в OnlineSetup.iss. Обновление предназначено для публичной настольной сборки с пресетами 0.13, распространяйте с исходниками. Никаких внешних DLL для подавления шума не нужно.
+

@@ -1,4 +1,4 @@
-// LocalVoice 2.0. Minimal x64 VST2 effects host for two pinned user files.
+// Xiph RNNoise built in. VST2 declarations retained for optional LoudMax.
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
@@ -56,57 +56,29 @@ static bool verified(HANDLE f,const char* expected){
  for(int i=0;i<32;i++)sprintf_s(hex+2*i,3,"%02X",unsigned(digest[i]));
  return strcmp(hex,expected)==0;
 }
-struct RnHost{
- HMODULE dll=nullptr;
- Effect* e=nullptr;
- bool started=false;
+#include "rnnoise/include/rnnoise.h"
+#include <mutex>
+struct RnHost {
+ DenoiseState* state[2]{};
  int channels=0;
- int open(int count){
-  if(count!=1 && count!=2)return -1;
-  channels=count;
-  static const char* digests[]={"7DEBDFC4843461C47B23AC7A736B4663FE581643563AE764CDE395E006004080","B2CD23B388BD95CC7A1A3A084B0BD9873992C54F379EED8935E1DC1C3AD07BFE"};
-  HMODULE self=nullptr;
-  wchar_t path[2048]{};
-  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-      reinterpret_cast<LPCWSTR>(&host),&self))return -2;
-  DWORD size=GetModuleFileNameW(self,path,2000);
-  if(!size || size>=2000 || !wcsrchr(path,L'\\'))return -2;
-  wcsrchr(path,L'\\')[1]=0;
-  wcscat_s(path,count==1?L"private\\rnnoise_mono.dll":L"private\\rnnoise_stereo.dll");
-  if(GetFileAttributesW(path)&FILE_ATTRIBUTE_REPARSE_POINT)return -2;
-  HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-  if(file==INVALID_HANDLE_VALUE)return -2;
-  bool ok=verified(file,digests[count-1]);
-  if(ok)dll=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-  CloseHandle(file);
-  if(!ok)return -3;
-  if(!dll)return -4;
-  using Create=Effect*(*)(Dispatch);
-  auto entry=reinterpret_cast<Create>(GetProcAddress(dll,"VSTPluginMain"));
-  if(!entry)return -4;
-  auto plug=entry(host);
-  if(!plug || plug->magic!=0x56737450 || !plug->dispatch)return -4;
-  e=plug;
-  call(0);
-  if(e->in!=2 || e->out!=2 || e->params!=3 || !e->set || !e->replace || !(e->flags&16))return -4;
-  call(10,0,0,nullptr,48000);
-  call(11,0,480);
-  e->set(e,0,0.f); // disable the extra VAD cut; keep RNNoise suppression
-  call(12,0,1);call(71);
-  started=true;
-  return count;
+ int open(int n){
+  if(n<1||n>2||rnnoise_get_frame_size()!=480)return -1;
+  static std::mutex setup;
+  std::lock_guard<std::mutex> serial(setup);
+  channels=n;
+  for(int c=0;c<n;c++){
+   state[c]=rnnoise_create(nullptr);
+   if(!state[c])return -4;
+   // Initialize shared FFT tables outside the real-time thread.
+   float silent[480]{},tmp[480]{};
+   rnnoise_process_frame(state[c],tmp,silent);
+  }
+  return n;
  }
- intptr_t call(int op,int i=0,intptr_t n=0,void* ptr=nullptr,float v=0){
-  return e->dispatch(e,op,i,n,ptr,v);
- }
- ~RnHost(){
-  if(e){if(started){call(72);call(12);}call(1);}
-  if(dll)FreeLibrary(dll);
- }
+ ~RnHost(){for(auto s:state)if(s)rnnoise_destroy(s);}
 };
-
 // 10 ms packets, with a causal windowed-sinc converter for 44.1 kHz.
-// A fixed 48 kHz host keeps both supplied builds at their native frame rate.
+// Native RNNoise runs at 48 kHz.
 #include <memory>
 #include <mutex>
 struct Convert {
@@ -149,8 +121,8 @@ struct RnStage{
  Convert up,down;
  int pos=0,frames=480;
  float packet[2][480]{},output[2][480]{},in48[2][480]{},wet[2][480]{};
- float original[2][960]{};
- int slot=0;
+ float original[2][480]{};
+
  int init(int sr,int channels){
   if(sr!=44100 && sr!=48000)return -1;
   frames=sr/100;
@@ -163,17 +135,19 @@ struct RnStage{
   if(++pos<frames)return true;
   pos=0;
   if(frames==441)up.run(packet,in48);else memcpy(in48,packet,sizeof packet);
-  float *input[2]={in48[0],in48[1]}, *out[2]={wet[0],wet[1]};
-  host.e->replace(host.e,input,out,480);
-  // Measured delay of the pinned VST builds is two blocks even though latency=0.
-  // Align a quiet direct path to preserve weak phonemes.
-  for(int c=0;c<2;c++)for(int i=0;i<480;i++){
-   float &old=original[c][slot*480+i];
-   if(!std::isfinite(wet[c][i]) || fabs(wet[c][i])>32)return false;
-   wet[c][i]=.85f*wet[c][i]+.15f*old;
-   old=in48[c][i];
+  for(int c=0;c<host.channels;c++){
+   float pcm[480];
+   for(int i=0;i<480;i++)pcm[i]=32768.f*in48[c][i];
+   rnnoise_process_frame(host.state[c],wet[c],pcm);
+   for(int i=0;i<480;i++){
+    float y=wet[c][i]/32768.f;
+    if(!std::isfinite(y)||fabs(y)>32)return false;
+    // One hop of analysis delay. Retain weak consonants without a VAD gate.
+    wet[c][i]=.85f*y+.15f*original[c][i];
+    original[c][i]=in48[c][i];
+   }
   }
-  slot^=1;
+  if(host.channels==1)memcpy(wet[1],wet[0],sizeof wet[0]);
   if(frames==441)down.run(wet,output);else memcpy(output,wet,sizeof output);
   return true;
  }
@@ -196,14 +170,12 @@ struct RnControl{
  }
  const char* text()const{
   switch(state.load()){
-   case 1:return "RNNoise работает · моно · около 30 мс";
-   case 2:return "RNNoise работает · стерео · около 30 мс";
+   case 1:return "RNNoise работает · моно · встроен · около 20 мс";
+   case 2:return "RNNoise работает · стерео · встроен · около 20 мс";
    case -1:return "Обход RNNoise. Выберите моно или стерео, 44,1 или 48 кГц, затем включите заново.";
-   case -2:return "Обход RNNoise. Нет файла в private. Проверьте личный комплект.";
-   case -3:return "Обход RNNoise. Контрольная сумма DLL не совпала.";
-   case -4:return "Обход RNNoise. Не удалось загрузить VST2. Проверьте Visual C++ x64.";
+   case -4:return "RNNoise • не удалось создать встроенный фильтр.";
    case -5:return "Обход RNNoise. Изменился формат или получен неверный сигнал. Включите заново.";
-   default:return "RNNoise выключен. Для работы нужны личные DLL.";
+   default:return "Встроенный RNNoise выключен.";
   }
  }
 };

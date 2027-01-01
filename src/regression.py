@@ -74,7 +74,7 @@ for rate in (44100,48000):
             print('movement waveform delta dB',delta)
             assert abs(gap)<10
         assert np.array_equal(y,run(native,phrase,p,chunk=257))
-        for rn in ((False,True) if (Path(__file__).resolve().parent/'private'/'rnnoise_mono.dll').is_file() else (False,)):
+        for rn in (False,True):
             assert np.array_equal(phrase,run(native,phrase,p,rn,'dry',512))
             flipped=run(native,motion,p,rn,'flip',128)
             blocks=flipped[rate//10:].reshape(-1,rate//100)

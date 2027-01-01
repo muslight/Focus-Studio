@@ -118,7 +118,7 @@ class VoicePanel:
             self.readouts.append(value)
         self.detail=line(main,'')
         noise=page('Шум и щелчки')
-        self.rnb=check(noise,'RNNoise  •  локальное подавление шума',self.rn)
+        self.rnb=check(noise,'RNNoise  •  встроенное подавление шума',self.rn)
         self.st=check(noise,'Стереовход и выход  •  только для двухканальных устройств',self.stereo)
         self.info=line(noise,'',accent)
         def scale(parent,i,label,step=1):
@@ -126,7 +126,7 @@ class VoicePanel:
             w=tk.Scale(parent,variable=self.v[i],label=label,resolution=step,from_=a,to=b,orient='horizontal',bg=card,fg=fg,troughcolor='#17191b',highlightthickness=0,bd=0,sliderrelief="flat",activebackground=accent,sliderlength=16,width=12,length=510)
             w.pack(anchor='w',padx=16,pady=4,fill='x')
         scale(noise,3,'Щелчки клавиатуры и мыши, %')
-        line(noise,'0 % выключает фильтр. Попробуйте 65 %. Задержка около 11 мс. RNNoise добавляет ещё около 30 мс.')
+        line(noise,'0 % выключает фильтр. Попробуйте 65 %. Задержка около 11 мс. RNNoise добавляет ещё около 20 мс.')
         for j,(title,items) in enumerate([
           ('EQ',[(10,'Низ, дБ',.5),(11,'Середина, дБ',.5),(12,'Верх, дБ',.5)]),
           ('Компрессор',[(13,'Порог, дБFS',.5),(14,'Коэффициент',.01),(15,'Атака, мс',1),(16,'Восстановление, мс',1)]),

@@ -1,4 +1,4 @@
-#define AppName "Focus Studio"
+﻿#define AppName "Focus Studio"
 #define AppVersion "0.13"
 [Setup]
 AppId=FocusStudio.VAC.LocalVoice
@@ -13,7 +13,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=src\Focus.ico
 UninstallDisplayIcon={app}\FocusStudio.exe
 OutputDir={#OutputDir}
-OutputBaseFilename=Focus-Studio-0.13-Setup-x64-Online
+OutputBaseFilename=Focus-Studio-0.13-RNNoise-Online-x64
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -29,6 +29,7 @@ Name: "autostart"; Description: "{cm:AutoStart}"; Flags: unchecked
 russian.AutoStart=Запускать Focus Studio при входе в Windows (свёрнутым в трей)
 english.AutoStart=Start Focus Studio when signing in to Windows (in notification area)
 [Files]
+Source: "licenses\RNNoise.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "licenses\GPL-2.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [InstallDelete]

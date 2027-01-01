@@ -45,13 +45,12 @@ def test(rate):
     assert peaks[1]<peaks[0]*.5
     for nc in (1,2):
         e=Engine(rate,nc,True)
-        pinned=(home/"private"/("rnnoise_mono.dll" if nc==1 else "rnnoise_stereo.dll")).is_file()
-        assert dll.rnState(e.handle)==(nc if pinned else -2),dll.rnText(e.handle).decode()
+        assert dll.rnState(e.handle)==nc,dll.rnText(e.handle).decode()
         a=np.repeat(x[:rate],nc,axis=1)
         y=np.concatenate([e.run(a[i:i+256],params(defaults)) for i in range(0,len(a),256)])
-        print('RNNoise' if pinned else 'RNNoise bypass',nc,'noise RMS',a.std(),y.std())
+        print('Built-in RNNoise',nc,'noise RMS',a.std(),y.std())
         assert np.isfinite(y).all()
-        if pinned: assert 0<y.std()<a.std()
+        assert 0<y.std()<a.std()
         v=defaults.copy();v[2]=1
         assert np.array_equal(e.run(a,params(v)),a)
         e.close()
@@ -125,7 +124,7 @@ def ui():
         v.model.current(1);v.update();assert v.index==4 and v.profile
         ns['toggle']()
         s=ns['stream']
-        assert s.channels==(2,2) and dll.rnState(v.engine.handle)==(2 if (home/"private"/"rnnoise_stereo.dll").is_file() else -2)
+        assert s.channels==(2,2) and dll.rnState(v.engine.handle)==2
         a=np.zeros((480,2),'f');out=a.copy()
         for i in range(12):
             v.choose(i%6)
@@ -133,7 +132,7 @@ def ui():
             assert np.isfinite(out).all()
         ns['toggle']()
         ns['finish']()
-        print('Restart, six independent preset banks, EQ, compressor, limiter, calibration, route, buffer, camera, stereo RNNoise or bypass OK')
+        print('Restart, six independent preset banks, EQ, compressor, limiter, calibration, route, buffer, camera, built-in stereo RNNoise OK')
     tk.Tk.mainloop=check
     with tempfile.TemporaryDirectory() as tmp:
         VoicePanel.__init__.__defaults__=(Path(tmp)/'p.json',)
