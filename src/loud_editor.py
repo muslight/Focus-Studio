@@ -46,7 +46,7 @@ class Editor:
             self.save()
     def describe(self):
         a,b=self.values[:2]
-        mode='В цепочке' if self.live else 'Выбран' if self.on.get() else 'Предпросмотр • для обработки поставьте флажок'
+        mode='Обход • быстрый Focus Capture' if getattr(self.owner.engine,'capture_fast',False) else 'В цепочке' if self.live else 'Выбран' if self.on.get() else 'Предпросмотр • для обработки поставьте флажок'
         self.note.config(text=f'{mode}   /   Порог {30*a-30:.1f} дБ    Выход {30*b-30:.1f} дБ')
     def save(self):
         self.describe()
@@ -59,6 +59,7 @@ class Editor:
             self.saved=data
         except OSError:self.note.config(text='Не удалось сохранить loudmax.json')
     def attach(self,engine):
+        if getattr(engine,'capture_fast',False):return False
         if getattr(engine,"hasLoud",False):return True
         if not self.lib.attachLoud(engine.handle,self.file):return False
         self.lib.loudSet(engine.handle,2,0)
@@ -66,6 +67,8 @@ class Editor:
         engine.hasLoud=True
         return True
     def switch(self):
+        if getattr(self.owner.engine,'capture_fast',False):
+            self.live=False;self.save();self.owner.update();return
         if self.on.get():
             if self.owner.engine and not self.attach(self.owner.engine):
                 self.on.set(False)
@@ -77,9 +80,11 @@ class Editor:
         self.owner.update()
     def lock(self,running):
         self.locked=running
-        self.live=bool(running and self.owner.engine and self.on.get())
+        fast=bool(running and getattr(self.owner.engine,'capture_fast',False))
+        self.live=bool(running and self.owner.engine and self.on.get() and not fast)
         self.pick.config(state='disabled' if running else 'normal')
-        self.check.config(state='disabled' if running and not self.owner.engine else 'normal')
+        self.button.config(state='disabled' if fast else 'normal')
+        self.check.config(state='disabled' if fast or (running and not self.owner.engine) else 'normal')
         self.describe()
     def read(self):
         if self.instance:
@@ -107,6 +112,8 @@ class Editor:
         self.win=self.instance=self.size=None
         self.save()
     def show(self):
+        if getattr(self.owner.engine,'capture_fast',False):
+            messagebox.showinfo('Focus Capture','В быстром режиме LoudMax обходится. Остановите звук или выберите полный режим.',parent=self.root);return
         if self.win:
             self.win.deiconify();self.win.lift();return
         if self.owner.engine:

@@ -1,0 +1,22 @@
+Focus Studio Capture Preview 0.13 — third-party notices and source access
+
+The installer contains the unmodified upstream Python runtime and the packaged dependencies listed in src/requirements.txt. Their license and copyright notices are retained under runtime/LICENSE.txt, runtime/tcl, and runtime/Lib/site-packages/*.dist-info. No personal profiles, proprietary VST plugins or private RNNoise DLLs are included.
+
+The complete Focus Preview source is in the source ZIP attached to this release, and on the capture-preview branch/tag. RNNoise v0.1.1 source, including the MSVC compatibility modifications, and the original license are in src/rnnoise and licenses/RNNoise.txt. The experimental APO source is in experimental/focus-capture.
+
+Corresponding upstream source locations for the runtime:
+- CPython 3.11.9, PSF license: https://www.python.org/downloads/release/python-3119/
+- Pedalboard 0.9.26, GPLv3: https://github.com/spotify/pedalboard/releases/tag/v0.9.26
+  To obtain the complete checkout including pinned third-party submodules:
+  git clone --branch v0.9.26 --recurse-submodules https://github.com/spotify/pedalboard.git
+  See the upstream LICENSE, NOTICE and build instructions. The installed Pedalboard copy is not modified.
+- NumPy 1.26.4: https://pypi.org/project/numpy/1.26.4/
+- SciPy 1.13.1: https://pypi.org/project/scipy/1.13.1/
+- CFFI 2.1.1: https://pypi.org/project/cffi/2.1.1/
+- Packaging 26.4: https://pypi.org/project/packaging/26.4/
+- pycparser 3.12: https://pypi.org/project/pycparser/3.12/
+- sounddevice 0.5.1: https://pypi.org/project/sounddevice/0.5.1/
+- Visual C++ runtime redistributable components: https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
+- Installer built with Inno Setup: https://jrsoftware.org/isinfo.php
+
+Third-party components remain subject to their own licenses. The public source archive contains the Focus application and its native code and build scripts.

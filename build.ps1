@@ -20,7 +20,7 @@ foreach($file in 'FocusStudio.exe','FocusTray.dll','FocusVoiceFX.dll','Focus.ico
  Copy-Item -LiteralPath (Join-Path $src $file) -Destination $stage
 }
 $python=Join-Path $stage 'runtime\python.exe'
-foreach($module in 'studio','localvoice','loud_editor','mixer','studio_fx','fx_presets'){
+foreach($module in 'studio','localvoice','loud_editor','mixer','studio_fx','fx_presets','capture_monitor'){
  & $python -B -c "import py_compile,sys; py_compile.compile(sys.argv[1],cfile=sys.argv[2],dfile=sys.argv[3],doraise=True)" (Join-Path $src "$module.py") (Join-Path $stage "$module.pyc") "$module.py"
  if($LASTEXITCODE -ne 0){throw "Python compilation failed: $module"}
 }
@@ -32,7 +32,7 @@ if(!$SkipInstaller){
  if(!(Test-Path -LiteralPath $ISCC)){throw "Inno Setup compiler not found: $ISCC"}
  & $ISCC "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $root 'FocusSetup.iss')
  if($LASTEXITCODE -ne 0){throw "Installer compiler failed: $LASTEXITCODE"}
- $exe=Join-Path $out 'Focus-Studio-0.13-Mic-Program-Files-x64.exe'
+ $exe=Join-Path $out 'Focus-Studio-0.13-Capture-Preview-Setup-x64.exe'
  Get-FileHash -LiteralPath $exe -Algorithm SHA256 | Format-List
 }
 Write-Output "Staged application: $stage"

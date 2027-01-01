@@ -10,7 +10,7 @@ static NOTIFYICONDATAW ni{};
 static UINT restart;
 static int command=0,mode=-1;
 static bool visible=false;
-static const wchar_t* cls=L"FocusStudio.VAC.013.Notification";
+static const wchar_t* cls=L"FocusStudio.CapturePreview.013.Notification";
 static void add(){
  visible=Shell_NotifyIconW(NIM_ADD,&ni)!=0;
 }
@@ -35,7 +35,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
  return DefWindowProcW(h,m,w,l);
 }
 API int trayOpen(int quiet,int simulate){
- guard=CreateMutexW(nullptr,FALSE,simulate?L"Local\\FocusStudio.Test.013":L"Local\\FocusStudio.VAC.013");
+ guard=CreateMutexW(nullptr,FALSE,simulate?L"Local\\FocusStudio.CapturePreview.Test.013":L"Local\\FocusStudio.CapturePreview.013");
  if(guard && GetLastError()==ERROR_ALREADY_EXISTS){
   if(!quiet&&!simulate){
    HWND other=FindWindowW(cls,nullptr);
